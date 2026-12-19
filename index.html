@@ -1,0 +1,1463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPL Decision Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<!-- Chart.js (used from Stage 6; loaded now so every page can rely on it) -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+/* =========================================================
+   1. DESIGN TOKENS
+   ========================================================= */
+:root{
+  --bg:#0a1126;            /* page background: deep navy */
+  --surface:#111a35;       /* cards */
+  --surface-2:#18234a;     /* raised / hover */
+  --line:#243059;          /* borders */
+  --text:#e8ecf8;
+  --muted:#8c97b8;
+  --accent:#00e676;        /* FPL-inspired green */
+  --accent-ink:#04230f;
+  --easy:#1fbf6b; --mid:#f2c14e; --hard:#ef5b5b; /* fixture difficulty */
+  --official:#4cc9f0;      /* badge: official FPL data */
+  --derived:#c9a7ff;       /* badge: calculated estimate */
+  --radius:14px;
+  --shadow:0 6px 24px rgba(0,0,0,.28);
+  --sidebar-w:236px;
+  --font:'Hanken Grotesk',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.5;min-height:100vh;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* =========================================================
+   2. LAYOUT SHELL
+   ========================================================= */
+.app{display:grid;grid-template-columns:var(--sidebar-w) 1fr;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;background:#0c1531;border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column;gap:22px;overflow-y:auto;z-index:30}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px}
+.brand-mark{width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:800}
+.brand-name{font-weight:800;line-height:1.1}
+.brand-name small{display:block;font-weight:500;color:var(--muted);font-size:12px}
+.nav{display:flex;flex-direction:column;gap:2px;list-style:none;padding:0}
+.nav button{width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;background:none;border:0;border-radius:10px;color:var(--muted);text-align:left;font-weight:500;transition:background .15s,color .15s}
+.nav button:hover{background:var(--surface);color:var(--text)}
+.nav button[aria-current="page"]{background:var(--surface-2);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+.nav svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sidebar-foot{margin-top:auto;padding:0 8px;color:var(--muted);font-size:12px}
+
+.main{min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:12px 28px;background:rgba(10,17,38,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.menu-btn{display:none;background:var(--surface);border:1px solid var(--line);border-radius:10px;width:40px;height:40px;font-size:18px}
+.topbar h1{font-size:18px;font-weight:700;margin-right:auto}
+.tb-item{display:flex;flex-direction:column;line-height:1.2}
+.tb-item span:first-child{font-size:11px;color:var(--muted)}
+.tb-item span:last-child{font-weight:600}
+.status{display:inline-flex;align-items:center;gap:7px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.dot.ok{background:var(--accent);box-shadow:0 0 0 3px rgba(0,230,118,.18)}
+.dot.err{background:var(--hard)}
+.dot.load{background:var(--mid)}
+.btn{background:var(--accent);color:var(--accent-ink);border:0;border-radius:10px;padding:9px 16px;font-weight:700;transition:filter .15s}
+.btn:hover{filter:brightness(1.1)}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+
+.content{padding:28px;display:flex;flex-direction:column;gap:24px;max-width:1500px;width:100%}
+.page{display:none;flex-direction:column;gap:24px}
+.page.active{display:flex}
+.page-head h2{font-size:24px;font-weight:800;letter-spacing:-.01em}
+.page-head p{color:var(--muted);max-width:70ch}
+
+/* =========================================================
+   3. COMPONENTS
+   ========================================================= */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow)}
+.card h3{font-size:15px;font-weight:700;margin-bottom:2px}
+.card .sub{color:var(--muted);font-size:13px;margin-bottom:12px}
+.grid{display:grid;gap:16px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr))}
+.recs{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+
+.kpi .label{color:var(--muted);font-size:13px}
+.kpi .value{font-size:26px;font-weight:800;letter-spacing:-.01em;margin:2px 0}
+.kpi .note{font-size:12px;color:var(--muted)}
+.kpi.lead{background:linear-gradient(160deg,#12305a,var(--surface));border-color:#2c4a86}
+.kpi.lead .value{font-size:34px;color:var(--accent)}
+
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;border:1px solid currentColor;vertical-align:middle}
+.badge.official{color:var(--official)}
+.badge.derived{color:var(--derived)}
+
+.chart-box{position:relative;height:260px}
+.chart-box .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:14px;padding:20px;border:1px dashed var(--line);border-radius:10px}
+
+.rec{display:flex;flex-direction:column;gap:6px}
+.rec .role{font-size:13px;color:var(--muted)}
+.rec .who{font-size:18px;font-weight:700}
+.rec .why{font-size:13px;color:var(--muted)}
+
+.banner{display:none;border:1px solid var(--hard);background:rgba(239,91,91,.1);border-radius:var(--radius);padding:14px 18px}
+.banner.show{display:block}
+.banner strong{display:block;margin-bottom:2px}
+
+.stub{display:grid;place-items:center;text-align:center;min-height:240px;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius);padding:24px}
+.stub b{color:var(--text);display:block;font-size:16px;margin-bottom:4px}
+
+.legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+
+/* =========================================================
+   4. RESPONSIVE
+   ========================================================= */
+@media (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .sidebar{position:fixed;inset:0 auto 0 0;width:var(--sidebar-w);transform:translateX(-100%);transition:transform .2s}
+  .sidebar.open{transform:none;box-shadow:var(--shadow)}
+  .menu-btn{display:block}
+  .topbar{padding:10px 16px;gap:12px}
+  .content{padding:16px}
+}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.actions input{flex:1;min-width:220px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit}
+.btn:disabled{opacity:.5;cursor:wait}
+.banner.warn{border-color:var(--mid);background:rgba(242,193,78,.1)}
+.checks{list-style:none;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.checks li b{display:inline-block;min-width:44px;font-size:12px}
+.checks .ok b{color:var(--accent)}.checks .warn b{color:var(--mid)}.checks .bad b{color:var(--hard)}
+table.mini{width:100%;border-collapse:collapse;font-size:14px}
+table.mini th,table.mini td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}
+table.mini th:first-child,table.mini td:first-child{text-align:left}
+table.mini th{color:var(--muted);font-weight:600}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
+.filters input,.filters select{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font:inherit;min-width:0}
+.tblwrap{overflow-x:auto}
+table.tbl{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}
+.tbl th{position:sticky;top:0;background:var(--surface-2);color:var(--muted);font-weight:600;text-align:right;padding:9px 10px;cursor:pointer;user-select:none}
+.tbl th.on{color:var(--accent)}
+.tbl td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line)}
+.tbl th:first-child,.tbl td:first-child{text-align:left;position:sticky;left:0;background:var(--surface);font-weight:600}
+.tbl tbody tr{cursor:pointer}.tbl tbody tr:hover td{background:var(--surface-2)}
+.tbl tr.sel td{background:#1d3a4f;box-shadow:inset 0 0 0 0 var(--accent)}
+.empty-row{text-align:center!important;color:var(--muted);padding:30px!important;cursor:default}
+.pager{display:flex;gap:12px;align-items:center;justify-content:flex-end;margin-top:12px;color:var(--muted)}
+.scrim{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:40}.scrim.show{display:block}
+.drawer{position:fixed;top:0;right:0;height:100vh;width:min(580px,100vw);background:var(--surface);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .2s;z-index:50;overflow-y:auto;padding:18px}
+.drawer.open{transform:none}
+.drawer h2{font-size:22px;margin:10px 0 0}.drawer h3{font-size:14px;margin-bottom:6px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:12px 0}
+.ps{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column}
+.ps span{font-size:12px;color:var(--muted)}
+table.heat{border-collapse:separate;border-spacing:3px;font-size:13px}
+.heat th{color:var(--muted);font-weight:600;padding:4px 6px;text-align:center;position:sticky;top:0;background:var(--surface)}
+.heat td.tn{font-weight:600;white-space:nowrap;padding-right:10px;position:sticky;left:0;background:var(--surface)}
+.fx{border-radius:6px;padding:4px 8px;font-size:12px;font-weight:700;margin:2px 0;cursor:pointer;white-space:nowrap;text-align:center;display:block}
+span.fx{display:inline-block;margin:0}
+.fd1,.fd2{background:#1fbf6b;color:#04230f}.fd3{background:#f2c14e;color:#2b2100}.fd4{background:#f08a3c;color:#2b1200}.fd5{background:#ef5b5b;color:#2b0505}.fd0{background:#2a3358;color:#8c97b8;cursor:default}
+.rank{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px}
+.clk{cursor:pointer}.clk:hover td{background:var(--surface-2)}
+.bad{color:var(--hard)}.okc{color:var(--accent)}
+.filters label{display:flex;flex-direction:column;gap:4px}
+.pitch{background:linear-gradient(#1b6b3a,#145a31);border:1px solid #2a8f50;border-radius:14px;padding:16px 10px;display:flex;flex-direction:column;gap:16px;margin-top:10px}
+.prow{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+.pl{background:rgba(10,17,38,.88);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:112px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:3px;position:relative;cursor:pointer}
+.pl b{font-size:14px}.pl small{font-size:12px;color:var(--muted)}.pl em{font-size:11px;font-style:normal}
+.cb{position:absolute;top:-8px;right:-8px;background:var(--accent);color:var(--accent-ink);border-radius:99px;font-size:11px;font-weight:800;padding:1px 7px}
+.bench{display:flex;gap:10px;flex-wrap:wrap}.bench .pl{background:var(--surface-2)}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">F</div>
+      <div class="brand-name">FPL Intelligence<small>Decision dashboard</small></div>
+    </div>
+    <ul class="nav" id="nav">
+      <li><button data-page="overview" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>Overview</button></li>
+      <li><button data-page="players"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.8c2 .6 3.2 2.3 3.5 5.2"/></svg>Player Analytics</button></li>
+      <li><button data-page="fixtures"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Fixture Analysis</button></li>
+      <li><button data-page="scout"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Player Scout</button></li>
+      <li><button data-page="captain"><svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>Captaincy</button></li>
+      <li><button data-page="transfers"><svg viewBox="0 0 24 24"><path d="M4 8h14l-3-3M20 16H6l3 3"/></svg>Transfer Hub</button></li>
+      <li><button data-page="squad"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.3 7.8 8 9 4.7-1.2 8-4.5 8-9V6z"/></svg>Squad Builder</button></li>
+      <li><button data-page="lineup"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/><circle cx="12" cy="12" r="2.5"/></svg>Starting XI</button></li>
+      <li><button data-page="league"><svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/></svg>League</button></li>
+      <li><button data-page="data"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>Data Center</button></li>
+    </ul>
+    <div class="sidebar-foot">Unofficial tool. Not affiliated with the Premier League or FPL.</div>
+  </aside>
+
+  <!-- ================= MAIN ================= -->
+  <div class="main">
+    <header class="topbar">
+      <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-controls="sidebar">&#9776;</button>
+      <h1 id="pageTitle">Overview</h1>
+      <div class="tb-item"><span>Gameweek</span><span id="tbGw">&ndash;</span></div>
+      <div class="tb-item"><span>Next deadline</span><span id="tbDeadline">&ndash;</span></div>
+      <div class="tb-item"><span>API</span><span class="status"><i class="dot" id="tbDot"></i><span id="tbApi">Not connected</span></span></div>
+      <div class="tb-item"><span>Last refresh</span><span id="tbRefresh">Never</span></div>
+      <button class="btn" id="refreshBtn">Refresh data</button>
+    </header>
+
+    <main class="content">
+      <div class="banner warn" id="cacheBanner" role="status"><strong>Showing cached data</strong><span id="cacheText"></span></div>
+      <div class="banner" id="errorBanner" role="alert">
+        <strong>Could not load FPL data</strong>
+        <span id="errorText"></span>
+      </div>
+
+      <!-- ========== PAGE 1: OVERVIEW ========== -->
+      <section class="page active" id="page-overview">
+        <div class="page-head">
+          <h2>Overview</h2>
+          <p>Where the season stands and what to act on before the next deadline.</p>
+        </div>
+        <div class="legend">
+          <span><span class="badge official">Official</span> straight from the FPL API</span>
+          <span><span class="badge derived">Estimate</span> calculated here, not an FPL figure</span>
+        </div>
+
+        <div class="grid kpis" id="kpiGrid">
+          <div class="card kpi lead"><div class="label">Next deadline</div><div class="value" id="kpiCountdown">&ndash;</div><div class="note">Gameweek <span id="kpiGw">&ndash;</span> <span class="badge official">Official</span></div></div>
+          <div class="card kpi"><div class="label">Players</div><div class="value" id="kpiPlayers">&ndash;</div><div class="note"><span class="badge official">Official</span></div></div>
+          <div class="card kpi"><div class="label">Average total points</div><div class="value" id="kpiAvg">&ndash;</div><div class="note"><span class="badge derived">Estimate</span></div></div>
+          <div class="card kpi"><div class="label">Highest scoring player</div><div class="value" id="kpiTopPlayer">&ndash;</div><div class="note" id="kpiTopPlayerNote"><span class="badge official">Official</span></div></div>
+          <div class="card kpi"><div class="label">Highest scoring team</div><div class="value" id="kpiTopTeam">&ndash;</div><div class="note" id="kpiTopTeamNote"><span class="badge derived">Estimate</span></div></div>
+          <div class="card kpi"><div class="label">Best by form</div><div class="value" id="kpiForm">&ndash;</div><div class="note" id="kpiFormNote"><span class="badge official">Official</span></div></div>
+          <div class="card kpi"><div class="label">Best value</div><div class="value" id="kpiValue">&ndash;</div><div class="note" id="kpiValueNote"><span class="badge derived">Estimate</span> points per &pound;m</div></div>
+        </div>
+
+        <div class="grid charts">
+          <div class="card"><h3>Top 10 by total points</h3><p class="sub">Season to date</p><div class="chart-box"><canvas id="chTopPoints"></canvas><div class="empty" data-for="chTopPoints">Loads once FPL data is available (Stage 2).</div></div></div>
+          <div class="card"><h3>Top 10 by form</h3><p class="sub">Official FPL form rating</p><div class="chart-box"><canvas id="chTopForm"></canvas><div class="empty" data-for="chTopForm">Loads once FPL data is available (Stage 2).</div></div></div>
+          <div class="card"><h3>Points by position</h3><p class="sub">Share of total points</p><div class="chart-box"><canvas id="chPosition"></canvas><div class="empty" data-for="chPosition">Loads once FPL data is available (Stage 2).</div></div></div>
+          <div class="card"><h3>Team comparison</h3><p class="sub">Combined player points per club</p><div class="chart-box"><canvas id="chTeams"></canvas><div class="empty" data-for="chTeams">Loads once FPL data is available (Stage 2).</div></div></div>
+        </div>
+
+        <div class="page-head"><h2 style="font-size:19px">Top recommendations</h2><p>Ranked with the Player Scout Score, a heuristic and not a trained prediction model.</p></div>
+        <div class="grid recs" id="recGrid">
+          <div class="card rec"><span class="role">Best player overall</span><span class="who" data-rec="overall">&ndash;</span><span class="why">Waiting for data</span></div>
+          <div class="card rec"><span class="role">Best budget player</span><span class="who" data-rec="budget">&ndash;</span><span class="why">Waiting for data</span></div>
+          <div class="card rec"><span class="role">Best differential</span><span class="who" data-rec="diff">&ndash;</span><span class="why">Waiting for data</span></div>
+          <div class="card rec"><span class="role">Best defender</span><span class="who" data-rec="def">&ndash;</span><span class="why">Waiting for data</span></div>
+          <div class="card rec"><span class="role">Best midfielder</span><span class="who" data-rec="mid">&ndash;</span><span class="why">Waiting for data</span></div>
+          <div class="card rec"><span class="role">Best forward</span><span class="who" data-rec="fwd">&ndash;</span><span class="why">Waiting for data</span></div>
+        </div>
+      </section>
+
+      <!-- ========== PAGE 2: PLAYERS ========== -->
+      <section class="page" id="page-players">
+        <div class="page-head"><h2>Player Analytics</h2><p>Searchable, sortable player database with a detail panel.</p></div>
+        <div class="card">
+          <div class="filters">
+            <input id="fQ" type="search" placeholder="Search player name" aria-label="Search player name">
+            <select id="fPos" aria-label="Position"><option value="">All positions</option></select>
+            <select id="fTeam" aria-label="Team"><option value="">All teams</option></select>
+            <input id="fPmin" type="number" step="0.1" min="0" placeholder="Min price £m" aria-label="Minimum price">
+            <input id="fPmax" type="number" step="0.1" min="0" placeholder="Max price £m" aria-label="Maximum price">
+            <input id="fPts" type="number" min="0" placeholder="Min total pts" aria-label="Minimum total points">
+            <input id="fForm" type="number" step="0.1" min="0" placeholder="Min form" aria-label="Minimum form">
+            <input id="fOwn" type="number" step="0.1" min="0" placeholder="Min owned %" aria-label="Minimum ownership">
+            <button class="btn ghost" id="fReset">Reset</button>
+          </div>
+          <p class="sub" id="pMeta"></p><p class="sub" id="pLiveNote"></p>
+          <p class="sub">xPts next GW is FPL's own expected-points estimate (<code>ep_next</code>) <span class="badge official">Official</span>. It is an estimate, not a guarantee.</p>
+          <div class="tblwrap"><table class="tbl" id="pTbl"></table></div>
+          <div class="pager"><button class="btn ghost" id="pPrev">Previous</button><span id="pPage"></span><button class="btn ghost" id="pNext">Next</button></div>
+        </div>
+      </section>
+
+      <!-- ========== PAGE 3: FIXTURES ========== -->
+      <section class="page" id="page-fixtures">
+        <div class="page-head"><h2>Fixture Analysis</h2><p>Official difficulty ratings for every club across the next 8 gameweeks.</p></div>
+        <div class="legend"><span><i class="dot" style="background:var(--easy)"></i> Easier</span><span><i class="dot" style="background:var(--mid)"></i> Moderate</span><span><i class="dot" style="background:#f08a3c"></i> Difficult</span><span><i class="dot" style="background:var(--hard)"></i> Hardest</span><span><i class="dot" style="background:#2a3358"></i> No fixture</span></div>
+        <div class="card">
+          <div class="actions" style="margin-bottom:12px"><label>Horizon <select id="fxN" class="filters" style="display:inline-block;margin:0"><option value="5">Next 5 gameweeks</option><option value="6">Next 6 gameweeks</option><option value="8" selected>Next 8 gameweeks</option></select></label><span class="sub" id="fxMeta" style="margin:0"></span></div>
+          <div class="tblwrap"><table class="heat" id="heat"></table></div>
+          <p class="sub" id="fxDetail" style="margin:12px 0 0">Click a fixture to see its details. Each cell reads: opponent (H or A) and the official FDR. Doubles show every fixture.</p>
+        </div>
+        <p class="sub">FDR is the official FPL Fixture Difficulty Rating, so a lower number means an easier fixture. Attack and defence rankings use real goals scored and conceded in finished matches (FPL's own attack and defence ratings are empty in the API). Home and away rankings use FPL's overall strength rating.</p>
+        <div class="rank" id="rankGrid"></div>
+      </section>
+
+      <!-- ========== PAGE 4: SCOUT ========== -->
+      <section class="page" id="page-scout">
+        <div class="page-head"><h2>Player Scout</h2><p>Rankings by position, budget, differential and value, using a heuristic Scout Score.</p></div>
+        <div class="card">
+          <div class="filters"><select id="scView" aria-label="Ranking"><option value="ALL">Best overall</option><option value="GKP">Goalkeepers</option><option value="DEF">Defenders</option><option value="MID">Midfielders</option><option value="FWD">Forwards</option><option value="BUDGET">Budget picks (up to £5.5m)</option><option value="DIFF">Differentials (under 10% owned)</option><option value="VALUE">Best value (xPts per £m)</option></select>
+          <select id="scN" aria-label="Horizon"><option value="1">Next gameweek</option><option value="3">Next 3 gameweeks</option><option value="5" selected>Next 5 gameweeks</option><option value="8">Next 8 gameweeks</option></select>
+          <select id="xpMode" aria-label="Projection source"><option value="model">xPts source: model only</option><option value="blend">Blend model with FPL ep_next</option><option value="official">FPL ep_next for next GW</option></select></div>
+          <div id="scoutBody"></div></div>
+        <p class="sub"><span class="badge derived">Model xPts</span> <b>How it is calculated.</b> A heuristic estimate, not a trained prediction model, and different from FPL's official <code>ep_next</code>, which is shown beside it. Per match: base points x share of minutes played x availability x fixture factor. Base is 50% points per game plus 50% recent form. For midfielders and forwards, 30% comes from expected goals and assists per 90 minutes (xG, xA). The fixture factor is 1 + 0.1 x (3 - FDR), plus 0.05 at home or minus 0.05 away. Doubles add both matches and blanks give 0. Later gameweeks assume a player with at least a 50% chance of playing is available. The source selector can blend or replace the next-gameweek figure with FPL's own. <b>Optimized points</b> (Squad Builder and Transfer Hub) are the best XI total with the captain doubled. All of these are estimates, not guaranteed points.</p>
+      </section>
+
+      <!-- ========== PAGE 5: CAPTAIN ========== -->
+      <section class="page" id="page-captain">
+        <div class="page-head"><h2>Captaincy</h2><p>Captain, vice-captain and differential candidates.</p></div>
+        <label class="sub"><input type="checkbox" id="cpMine" checked> Only my squad (used when a squad is saved in Squad Builder)</label>
+        <div class="grid recs" id="cpCards"></div>
+        <div class="card"><h3>Top 10 captain candidates</h3><p class="sub">Ranked by estimated points for the next gameweek. This score is not the probability of a haul.</p><div id="cpBody"></div></div>
+      </section>
+
+      <!-- ========== PAGE 6: TRANSFERS ========== -->
+      <section class="page" id="page-transfers">
+        <div class="page-head"><h2>Transfer Hub</h2><p>Compare the player you sell with the player you buy.</p></div>
+        <div class="card"><h3>Transfer scenarios for your squad</h3>
+          <div class="filters"><select id="tfH" aria-label="Horizon"><option value="3">Optimize over 3 gameweeks</option><option value="5" selected>Optimize over 5 gameweeks</option><option value="8">Optimize over 8 gameweeks</option></select></div>
+          <p class="sub" id="tfMsg"></p><div id="tfSuggest"></div></div>
+        <div class="card"><h3>Hold or sell, player by player</h3><div id="tfHold"></div></div>
+        <div class="card"><h3>Compare a transfer</h3>
+          <div class="filters"><select id="tfSell" aria-label="Player to sell"></select><input id="tfBuy" list="plist" placeholder="Type the player to buy" aria-label="Player to buy"><datalist id="plist"></datalist><button class="btn" id="tfGo">Compare</button></div>
+          <div id="tfOut"></div></div>
+      </section>
+
+      <!-- ========== PAGE 7: SQUAD ========== -->
+      <section class="page" id="page-squad">
+        <div class="page-head"><h2>Squad Builder</h2><p>Build a 15-player squad. This is your own draft and is not linked to an FPL account.</p></div>
+        <div class="card"><div class="filters"><label class="sub">Budget (£m)<input id="sqBudget" type="number" step="0.1" min="0"></label><label class="sub">Free transfers<input id="sqFT" type="number" min="0" max="5"></label><button class="btn ghost" id="sqClear">Clear squad</button></div>
+          <div class="filters"><input id="sqEntry" type="text" inputmode="numeric" placeholder="Your FPL team ID" aria-label="FPL team ID"><button class="btn" id="sqImport">Import squad from FPL</button></div><p class="sub" id="sqImportMsg"></p>
+          <p class="sub" id="sqStatus"></p><div id="sqSlots"></div></div>
+        <div class="card"><h3>Add players</h3><div class="filters"><input id="sqQ" type="search" placeholder="Search player name" aria-label="Search player"><select id="sqPos" aria-label="Position"><option value="">All positions</option><option>GKP</option><option>DEF</option><option>MID</option><option>FWD</option></select></div><div id="sqRes"></div></div>
+        <div class="card"><h3>Recommended lineup</h3><div id="sqLineup"></div></div>
+        <div class="card"><h3>Saved recommendations by gameweek</h3><p class="sub">The last recommendation saved for each gameweek, so you can compare how it changes.</p><div id="sqSnaps"></div></div>
+        <div class="card"><h3>Gameweek outlook</h3><p class="sub">Best XI and captain for each of the next 5 gameweeks with your current squad (estimates).</p><div id="sqOutlook"></div></div>
+        <p class="sub">This squad is your own draft, saved in this browser. It is not connected to your FPL account, so enter your real 15 players to get matching advice.</p>
+      </section>
+
+      <!-- ========== STARTING XI ========== -->
+      <section class="page" id="page-lineup">
+        <div class="page-head"><h2>Starting XI</h2><p>The highest-scoring lineup from your current squad. It updates whenever you change the squad, for example after applying transfers.</p></div>
+        <div class="card"><div class="filters"><select id="luGw" aria-label="Gameweek"></select></div>
+          <div id="luSummary"></div><div id="luPitch"></div><h3 style="margin-top:14px">Bench (in order)</h3><div class="bench" id="luBench"></div></div>
+        <div class="card"><h3>Formation comparison</h3><p class="sub">Every valid formation with your players, by optimized XI points (captain doubled).</p><div id="luForm"></div></div>
+        <div class="card"><h3>Captain options</h3><div id="luCap"></div></div>
+        <p class="sub"><span class="badge derived">Estimate</span> Points are model xPts, a heuristic, so the lineup is the best choice under the projection and not a guaranteed score. Check injury news and confirmed team news before the deadline.</p>
+      </section>
+
+      <!-- ========== LEAGUE COMPARISON ========== -->
+      <section class="page" id="page-league">
+        <div class="page-head"><h2>League Comparison</h2><p>Compare your squad's projected points with the managers in your mini-league.</p></div>
+        <div class="card">
+          <div class="filters"><input id="lgId" type="text" inputmode="numeric" placeholder="League ID" aria-label="League ID">
+            <select id="lgN" aria-label="Rivals"><option value="5">Top 5 rivals</option><option value="10" selected>Top 10 rivals</option><option value="15">Top 15 rivals</option></select>
+            <select id="lgH" aria-label="Horizon"><option value="1" selected>Potential: next gameweek</option><option value="3">Potential: next 3 gameweeks</option><option value="5">Potential: next 5 gameweeks</option></select>
+            <select id="lgSort" aria-label="Sort by"><option value="last3">Sort by last 3 gameweeks</option><option value="opt">Sort by potential points</option></select>
+            <button class="btn" id="lgGo">Load league</button></div>
+          <p class="sub" id="lgMsg">Find the league ID in the URL of your league page: /leagues/NUMBER/standings/c. Your squad comes from Squad Builder (import it first).</p>
+          <div id="lgBody"></div></div>
+        <div class="card"><h3>Head to head</h3><p class="sub">Click a manager above to see who each of you has that the other does not.</p><div id="lgDetail"></div></div>
+        <p class="sub"><span class="badge official">Official</span> <b>GW points</b> are each manager's real score after transfer hits, taken from the change in their running total. <span class="badge derived">Estimate</span> <b>Potential points</b> are the best XI with captain doubled, from the model xPts of the squad each manager held in the gameweek shown. <b>As picked</b> uses their real starting XI and captain from that gameweek. Managers can still make transfers before the deadline, so these are projections, not predictions of their scores. Only the first page of a classic league (top 50 by rank) is available.</p>
+      </section>
+
+      <!-- ========== PAGE 8: DATA ========== -->
+      <section class="page" id="page-data">
+        <div class="page-head"><h2>Data Center</h2><p>Connection status, cache and exports.</p></div>
+        <div class="grid kpis">
+          <div class="card kpi"><div class="label">Connection</div><div class="value" id="dcStatus">Not connected</div></div>
+          <div class="card kpi"><div class="label">Players loaded</div><div class="value" id="dcPlayers">0</div></div>
+          <div class="card kpi"><div class="label">Fixtures loaded</div><div class="value" id="dcFixtures">0</div></div>
+          <div class="card kpi"><div class="label">Last refresh</div><div class="value" id="dcRefresh" style="font-size:18px">Never</div></div>
+        </div>
+        <div class="card"><h3>Refresh</h3><p class="sub" id="dcProgress">Idle</p>
+          <div class="actions"><button class="btn" id="btnAll">Refresh all data</button><button class="btn ghost" id="btnPlayers">Refresh players</button><button class="btn ghost" id="btnFixtures">Refresh fixtures</button><button class="btn ghost" id="btnLive">Refresh live gameweek</button><button class="btn ghost" id="btnClear">Clear local cache</button></div></div>
+        <div class="grid charts">
+          <div class="card"><h3>Data validation</h3><p class="sub">Checks run on the loaded data</p><ul class="checks" id="dcValidation"></ul></div>
+          <div class="card"><h3>Cache and sources</h3><p class="sub">Where each dataset came from</p><ul class="checks" id="dcCache"></ul>
+            <h3 style="margin-top:16px">Data source: Apps Script web app (recommended)</h3><p class="sub">Paste the web app URL (ends with <code>/exec</code>). If set, it is used instead of the sheet link below.</p>
+            <div class="actions"><input id="webappInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" aria-label="Apps Script web app URL"><button class="btn ghost" id="webappSave">Save and reload</button></div>
+            <h3 style="margin-top:16px">Data source: Google Sheet link</h3><p class="sub">Paste the sheet link or ID. It must be shared as "Anyone with the link can view" and filled by the Apps Script. Leave empty to use the FPL API directly.</p>
+            <div class="actions"><input id="sheetInput" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." aria-label="Google Sheet link or ID"><button class="btn ghost" id="sheetSave">Save and reload</button></div>
+            <h3 style="margin-top:16px">API proxy (optional)</h3><p class="sub">Only needed if the browser blocks direct access (CORS). Used for FPL API access, including player history in the detail panel. Enter the base URL of your own proxy that mirrors <code>/api/</code>, then save.</p>
+            <div class="actions"><input id="proxyInput" type="url" placeholder="https://your-proxy.example/api/" aria-label="Proxy base URL"><button class="btn ghost" id="proxySave">Save and reload</button></div></div>
+        </div>
+        <div class="card"><h3>Gameweek points</h3><p class="sub" id="dcLiveNote">No gameweek data loaded yet.</p><div style="overflow-x:auto" id="dcLive"></div></div>
+        <div class="card"><h3>Export CSV</h3><p class="sub">Exports exactly what is loaded. Unavailable values stay empty.</p>
+          <div class="actions"><button class="btn ghost" id="exPlayers">Players</button><button class="btn ghost" id="exFixtures">Fixtures</button><button class="btn ghost" id="exLive">Gameweek points</button></div></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Player details"><button class="btn ghost" id="dClose">Close</button><div id="dBody"></div></aside>
+<script>
+/* =========================================================
+   FPL DASHBOARD: Stage 2 script
+   Sections: [Config] [API service] [Data processing] [Analytics]
+   [Validation] [Rendering] [CSV export] [Event listeners]
+   ========================================================= */
+
+/* ---------- Config & state ---------- */
+const FPL_BASE = 'https://fantasy.premierleague.com/api/';
+const LS = 'fplx:';
+const TTL = { bootstrap: 15*60e3, fixtures: 30*60e3, live: 2*60e3, history: 30*60e3, sheet: 10*60e3 };
+const PAGES = {
+  overview:'Overview', players:'Player Analytics', fixtures:'Fixture Analysis',
+  scout:'Player Scout', captain:'Captaincy', transfers:'Transfer Hub',
+  squad:'Squad Builder', lineup:'Starting XI', league:'League Comparison', data:'Data Center'
+};
+const state = {
+  players: [], fixtures: [], events: [], teams: new Map(), positions: new Map(),
+  gw: null, live: null, busy: false,
+  src: {},   // per dataset: { source:'live-api'|'cache'|'stale-cache', t }
+  err: {}    // per dataset: last Error or null
+};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const fmt = (v, d = 1) => (v === null || v === undefined) ? 'n/a' : Number(v).toFixed(d);
+const timeAgo = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m/60) + ' h ago'; };
+
+/* ---------- API service ---------- */
+const inflight = new Map();   // dedupes identical concurrent requests
+const getProxy = () => (localStorage.getItem(LS + 'proxy') || (typeof DEFAULT_PROXY === 'string' ? DEFAULT_PROXY : '')).trim();
+function buildUrl(path) {
+  const p = getProxy();     // a proxy replaces the base URL and must mirror the /api/ paths
+  if (p) return p.replace(/\/+$/, '') + '/' + path;
+  // Served by proxy.py on localhost: use the same-origin /api/ route, which avoids CORS
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return '/api/' + path;
+  return FPL_BASE + path;
+}
+function cacheGet(key) { try { const r = JSON.parse(localStorage.getItem(LS + key)); return r && r.t ? r : null; } catch { return null; } }
+function cacheSet(key, data) { try { localStorage.setItem(LS + key, JSON.stringify({ t: Date.now(), data })); return true; } catch { return false; } }
+const saveCachedData = cacheSet;
+function loadCachedData() {   // paint whatever is cached (even stale) before the network answers
+  if (useSheet()) {
+    const bs = SHEET_TABS.map(t => cacheGet(sheetKey(t))), fx = cacheGet(sheetKey('raw_fixtures')), lv = cacheGet(sheetKey('raw_live'));
+    if (bs.every(Boolean)) { try { const d = {}; SHEET_TABS.forEach((t, i) => d[t] = bs[i].data); ingestBootstrap(buildBootstrap(d)); state.src.bootstrap = { source: 'cache', t: Math.min(...bs.map(x => x.t)), kind: 'sheet' }; } catch {} }
+    if (fx && state.teams.size) { try { ingestFixtures(buildFixtures(fx.data)); state.src.fixtures = { source: 'cache', t: fx.t, kind: 'sheet' }; } catch {} }
+    if (lv) { try { state.live = buildLive(lv.data); state.src.live = { source: 'cache', t: lv.t, kind: 'sheet' }; } catch {} }
+    return state.players.length > 0;
+  }
+  const b = cacheGet('bootstrap'), f = cacheGet('fixtures');
+  if (b) { try { ingestBootstrap(b.data); state.src.bootstrap = { source: 'cache', t: b.t }; } catch {} }
+  if (f) { try { ingestFixtures(f.data); state.src.fixtures = { source: 'cache', t: f.t }; } catch {} }
+  return !!b;
+}
+async function fetchJSON(path, { timeout = 15000, retries = 2 } = {}) {
+  const url = buildUrl(path);
+  if (inflight.has(url)) return inflight.get(url);
+  const run = (async () => {
+    let last;
+    for (let i = 0; i <= retries; i++) {
+      let timer;
+      try {
+        // Timeout via Promise.race. No AbortController/AbortSignal is passed to fetch(), because some sandboxed
+        // previews forward fetch() options with postMessage, and an AbortSignal cannot be cloned.
+        const timeoutP = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error('Request timed out for ' + path), { timedOut: true })), timeout); });
+        const res = await Promise.race([fetch(url), timeoutP]);
+        if (!res.ok) { const e = new Error('HTTP ' + res.status + ' from ' + path); e.http = res.status; throw e; }
+        const txt = await Promise.race([res.text(), timeoutP]);
+        try { return JSON.parse(txt); } catch { const e = new Error('Invalid JSON returned for ' + path); e.fatal = true; throw e; }
+      } catch (e) {
+        if (e.timedOut || e.http || e.fatal) last = e;
+        else if (e.name === 'AbortError') { last = new Error('Request aborted for ' + path); last.fatal = true; }
+        else if (e.name === 'DataCloneError' || /could not be cloned/i.test(e.message || '')) { last = new Error('The browser sandbox rejected the request (' + e.message + '). Open index.html directly in a browser tab or from a local server.'); last.fatal = true; }
+        else if (e instanceof TypeError) { last = new Error('Network or CORS error: the browser could not read ' + path); last.cors = true; }
+        else last = e;
+        if (last.fatal || (last.http && last.http < 500 && last.http !== 429)) break;
+        if (i < retries) await new Promise(r => setTimeout(r, 800 * 2 ** i));   // exponential backoff
+      } finally { clearTimeout(timer); }
+    }
+    throw last;
+  })();
+  inflight.set(url, run);
+  try { return await run; } finally { inflight.delete(url); }
+}
+async function cached(key, path, ttl, force) {
+  const c = cacheGet(key);
+  if (c && !force && Date.now() - c.t < ttl) return { data: c.data, t: c.t, source: 'cache' };
+  try { const data = await fetchJSON(path); cacheSet(key, data); return { data, t: Date.now(), source: 'live-api' }; }
+  catch (e) { if (c) return { data: c.data, t: c.t, source: 'stale-cache', error: e }; throw e; }
+}
+const fetchBootstrap = f => cached('bootstrap', 'bootstrap-static/', TTL.bootstrap, f);
+const fetchFixtures = f => cached('fixtures', 'fixtures/', TTL.fixtures, f);
+const fetchLiveGameweek = (gw, f) => cached('live' + gw, 'event/' + gw + '/live/', TTL.live, f);
+async function fetchPlayerHistory(id, force) {   // lazy: called per player, never in bulk
+  if (!getWebApp()) return cached('hist' + id, 'element-summary/' + id + '/', TTL.history, force);
+  const key = 'hist' + id, c = cacheGet(key);   // with the web app, the script fetches the history server-side
+  if (c && !force && Date.now() - c.t < TTL.history) return { data: c.data, t: c.t, source: 'cache' };
+  try {
+    const r = await jsonp(cb => getWebApp() + (getWebApp().includes('?') ? '&' : '?') + 'history=' + id + '&callback=' + cb, 'Apps Script web app (history of player ' + id + '). Redeploy the script with the latest version.', 30000);
+    if (r && r.tabs) throw new Error('The web app is still the old version. In Apps Script open Deploy, Manage deployments, edit the deployment, choose New version and Deploy.');
+    if (!r || !r.ok || !r.history) throw new Error((r && r.error) || 'No history returned for player ' + id);
+    cacheSet(key, r.history); return { data: r.history, t: Date.now(), source: 'live-api' };
+  } catch (e) { if (c) return { data: c.data, t: c.t, source: 'stale-cache', error: e }; throw e; }
+}
+
+/* ---------- Data processing ---------- */
+function normalizePlayer(e, teams, positions) {
+  const t = teams.get(e.team), p = positions.get(e.element_type), cost = num(e.now_cost);
+  const price = cost === null ? null : cost / 10, tp = num(e.total_points);
+  return {
+    id: e.id, name: e.web_name, firstName: e.first_name, lastName: e.second_name,
+    teamId: e.team, teamName: t ? t.name : null, teamShortName: t ? t.short_name : null,
+    positionId: e.element_type, position: p ? p.singular_name_short : null,
+    price, totalPoints: tp, eventPoints: num(e.event_points), pointsPerGame: num(e.points_per_game),
+    form: num(e.form), ownership: num(e.selected_by_percent),
+    transfersIn: num(e.transfers_in), transfersOut: num(e.transfers_out),
+    goals: num(e.goals_scored), assists: num(e.assists), cleanSheets: num(e.clean_sheets),
+    minutes: num(e.minutes), starts: num(e.starts), bonus: num(e.bonus), bps: num(e.bps),
+    influence: num(e.influence), creativity: num(e.creativity), threat: num(e.threat), ictIndex: num(e.ict_index),
+    xG: num(e.expected_goals), xA: num(e.expected_assists), xGI: num(e.expected_goal_involvements), xGC: num(e.expected_goals_conceded),
+    status: e.status, news: e.news || '',
+    availability: { thisRound: num(e.chance_of_playing_this_round), nextRound: num(e.chance_of_playing_next_round) },
+    epNext: num(e.ep_next), epThis: num(e.ep_this),   // OFFICIAL FPL expected points
+    ppm: price > 0 && tp !== null ? tp / price : null   // DERIVED: points per £m
+  };
+}
+function ingestBootstrap(b) {
+  if (!b || !['elements','teams','events','element_types'].every(k => Array.isArray(b[k])))
+    throw new Error('Unexpected response structure from bootstrap-static');
+  state.teams = new Map(b.teams.map(t => [t.id, t]));
+  state.positions = new Map(b.element_types.map(p => [p.id, p]));
+  state.events = b.events;
+  state.players = b.elements.map(e => normalizePlayer(e, state.teams, state.positions));
+  state.gw = gwInfo();
+}
+function ingestFixtures(f) {
+  if (!Array.isArray(f)) throw new Error('Unexpected response structure from fixtures');
+  const nm = id => (state.teams.get(id) || {}).name || null;
+  state.fixtures = f.map(x => ({
+    fixtureId: x.id, gameweek: x.event, homeTeamId: x.team_h, awayTeamId: x.team_a,
+    homeTeam: nm(x.team_h), awayTeam: nm(x.team_a),
+    homeDifficulty: num(x.team_h_difficulty), awayDifficulty: num(x.team_a_difficulty),
+    kickoffTime: x.kickoff_time, started: !!x.started, finished: !!x.finished,
+    homeScore: num(x.team_h_score), awayScore: num(x.team_a_score)
+  }));
+}
+
+/* ---------- Gameweek detection ---------- */
+function gwInfo() {
+  const ev = state.events; if (!ev.length) return { phase: 'unknown', label: '–', deadline: null };
+  const cur = ev.find(e => e.is_current) || null, next = ev.find(e => e.is_next) || null;
+  const done = ev.filter(e => e.finished), last = done[done.length - 1] || null;
+  const upcoming = ev.find(e => new Date(e.deadline_time) > Date.now()) || null;
+  let phase, label;
+  if (done.length === ev.length) { phase = 'ended'; label = 'Season ended'; }
+  else if (!cur && !last) { phase = 'pre'; label = 'Pre-season'; }
+  else if (cur) { phase = cur.finished ? 'between' : 'active'; label = cur.name + (cur.finished ? ' (finished)' : ''); }
+  else { phase = 'between'; label = 'Between gameweeks'; }
+  return { phase, label, cur, next, last, deadline: upcoming ? upcoming.deadline_time : null, upcoming };
+}
+const getCurrentGameweek = () => (state.gw && state.gw.cur) || null;
+const getNextGameweek = () => (state.gw && state.gw.next) || null;
+
+/* ---------- Analytics (quick heuristic, replaced by the full Scout Score in Stage 3) ---------- */
+function scoreMap() {
+  const pool = state.players.filter(p => p.status === 'a' && (p.minutes || 0) >= 450 && p.form !== null && p.pointsPerGame !== null && p.ppm !== null);
+  const norm = k => { const v = pool.map(p => p[k]), mn = Math.min(...v), mx = Math.max(...v); return p => mx === mn ? 0 : (p[k] - mn) / (mx - mn); };
+  const nf = norm('form'), ng = norm('pointsPerGame'), nv = norm('ppm');
+  return pool.map(p => ({ p, s: 0.4 * nf(p) + 0.3 * ng(p) + 0.3 * nv(p) })).sort((a, b) => b.s - a.s);
+}
+
+/* ---------- Validation ---------- */
+function validateData() {
+  const P = state.players, out = [];
+  const add = (name, ok, detail, warn) => out.push({ name, ok, detail, warn: !!warn });
+  add('Bootstrap structure', P.length > 0 && state.events.length > 0 && state.teams.size > 0, P.length ? 'players, teams, events and positions present' : 'no bootstrap data');
+  add('Player count', P.length >= 300, P.length + ' players', P.length > 0 && P.length < 300);
+  add('Unique player IDs', new Set(P.map(p => p.id)).size === P.length, 'IDs checked');
+  add('Valid team IDs', P.every(p => p.teamName), 'every player maps to a team');
+  add('Valid position IDs', P.every(p => p.position), 'every player maps to a position');
+  const badPrice = P.filter(p => p.price === null || p.price < 3.5 || p.price > 16);
+  add('Price range', badPrice.length === 0, badPrice.length ? badPrice.length + ' outside 3.5 to 16.0' : 'all within 3.5 to 16.0');
+  add('Player names', P.every(p => p.name), 'no missing names');
+  const keys = state.fixtures.map(f => f.fixtureId);
+  add('Duplicate fixtures', state.fixtures.length > 0 && new Set(keys).size === keys.length, state.fixtures.length + ' fixtures', state.fixtures.length === 0);
+  const gws = new Set(state.events.map(e => e.id));
+  add('Valid gameweek IDs', state.fixtures.every(f => f.gameweek === null || gws.has(f.gameweek)), 'fixture gameweeks exist in events');
+  return out;
+}
+
+/* ---------- Refresh management ---------- */
+async function run(key, fn) { state.err[key] = null; try { await fn(); } catch (e) { state.err[key] = e; } }
+/* ---------- Google Sheet source (raw_* tabs written by the Apps Script) ---------- */
+const DEFAULT_SHEET = '1EjeEdOsu-wcYw_-JMIHd2eU6Zc_8mcoO3r8AAlSYBA4';
+const SHEET_TABS = ['raw_players', 'raw_teams', 'raw_events', 'raw_positions'];
+function parseSheetId(v) { v = (v || '').trim(); const m = v.match(/\/d\/([\w-]+)/); return m ? m[1] : v; }
+function getSheetId() { const v = localStorage.getItem(LS + 'sheet'); return v === null ? DEFAULT_SHEET : parseSheetId(v); }
+// Built-in defaults: edit these two lines once and the file works in any browser without re-entering settings.
+// A value saved in Data Center overrides them on that browser.
+const DEFAULT_WEBAPP = 'https://script.google.com/macros/s/AKfycbyMM-fo8Npp9mQNZ0SG-bgKM2Buwix_ZKuPK2SApKmrAgCVWOM-ofTo28Ea0cNX_5-pfw/exec';
+const DEFAULT_PROXY = 'https://fpl-proxy.edwaroctobriliant.workers.dev/api/';   // used for player history (FPL API)
+const getWebApp = () => (localStorage.getItem(LS + 'webapp') || DEFAULT_WEBAPP).trim();
+const useSheet = () => !!getWebApp() || !!getSheetId();
+const N = v => (v === '' || v === null || v === undefined) ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
+const B = v => String(v).toUpperCase() === 'TRUE';
+function parseCSV(t) {   // handles quotes, escaped quotes and newlines inside quoted cells
+  const rows = []; let r = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { r.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; r.push(f); f = ''; rows.push(r); r = []; }
+    else f += c;
+  }
+  if (f !== '' || r.length) { r.push(f); rows.push(r); }
+  return rows;
+}
+const sheetKey = tab => 'sheet_' + (getWebApp() ? 'webapp' : getSheetId().slice(0, 8)) + '_' + tab;
+let jsonpSeq = 0;
+function jsonp(makeSrc, failMsg, timeoutMs) {
+  // Loads data through a script element (JSONP style). Script elements are not subject to CORS,
+  // so this also works when index.html is opened from a file (origin "null").
+  return new Promise((resolve, reject) => {
+    const name = '__jp' + (++jsonpSeq) + '_' + Date.now(), el = document.createElement('script');
+    let timer;
+    const finish = fn => v => { clearTimeout(timer); delete window[name]; el.remove(); fn(v); };
+    timer = setTimeout(() => finish(reject)(Object.assign(new Error('Timed out. ' + failMsg), { timedOut: true })), timeoutMs);
+    window[name] = finish(resolve);
+    el.onerror = () => finish(reject)(Object.assign(new Error('Could not load. ' + failMsg), { cors: true }));
+    el.src = makeSrc(name);
+    document.head.appendChild(el);
+  });
+}
+const gvizLoad = (tab, ms) => jsonp(cb => 'https://docs.google.com/spreadsheets/d/' + getSheetId() + '/gviz/tq?tqx=out:json;responseHandler:' + cb + '&headers=1&sheet=' + encodeURIComponent(tab),
+  'Google Sheet tab ' + tab + ' (is it shared as "Anyone with the link can view"?)', ms);
+let bundle = null;   // one web app call returns every raw tab; reused for a few seconds
+function webBundle() {
+  if (!bundle || Date.now() - bundle.t > 15000) {
+    const p = jsonp(cb => getWebApp() + (getWebApp().includes('?') ? '&' : '?') + 'callback=' + cb,
+      'Apps Script web app (deploy it with "Execute as: Me" and "Who has access: Anyone")', 30000);
+    bundle = { t: Date.now(), p }; p.catch(() => { bundle = null; });
+  }
+  return bundle.p;
+}
+async function fetchSheetTab(tab, force) {
+  const key = sheetKey(tab), c = cacheGet(key);
+  if (c && !force && Date.now() - c.t < TTL.sheet) return { data: c.data, t: c.t, source: 'cache' };
+  try {
+    let head, rows;
+    if (getWebApp()) {
+      const b = await webBundle(), t = b && b.tabs && b.tabs[tab];
+      if (!t) throw new Error('Tab ' + tab + ' is missing from the web app response. Run updateFPL in the Apps Script first.');
+      head = t.head; rows = t.rows;
+    } else {
+      const r = await gvizLoad(tab, 20000);
+      if (!r || r.status === 'error' || !r.table) {
+        const why = r && r.errors && r.errors[0] ? (r.errors[0].detailed_message || r.errors[0].message) : 'unknown error';
+        throw new Error('Google Sheets rejected the request for tab ' + tab + ': ' + why);
+      }
+      head = r.table.cols.map(col => col.label || '');
+      rows = r.table.rows.map(row => head.map((h, i) => { const cell = row.c[i]; return cell && cell.v !== null && cell.v !== undefined ? cell.v : ''; }));
+    }
+    const data = rows.map(r => Object.fromEntries(head.map((h, i) => [h, r[i] === undefined || r[i] === null ? '' : String(r[i])])))
+      .filter(o => Object.values(o).some(x => x !== ''));
+    cacheSet(key, data);
+    return { data, t: Date.now(), source: 'live-api' };
+  } catch (err) {
+    if (c) return { data: c.data, t: c.t, source: 'stale-cache', error: err };
+    throw err;
+  }
+}
+function need(rows, tab, cols) {
+  if (!rows.length) throw new Error('Tab ' + tab + ' is empty. Run updateFPL in the Apps Script first.');
+  const miss = cols.filter(c => !(c in rows[0]));
+  if (miss.length) throw new Error('Tab ' + tab + ' is missing columns: ' + miss.join(', ') + '. Use the updated Apps Script.');
+}
+const nums = (r, keys) => { const o = { ...r }; keys.forEach(k => o[k] = N(r[k])); return o; };
+const isoMs = v => N(v) === null ? null : new Date(N(v)).toISOString();
+function buildBootstrap(d) {   // rebuilds the same shape as bootstrap-static so the existing normalizer is reused
+  need(d.raw_players, 'raw_players', ['id', 'web_name', 'team', 'element_type', 'now_cost']);
+  need(d.raw_teams, 'raw_teams', ['id', 'name', 'short_name']);
+  need(d.raw_events, 'raw_events', ['id', 'name', 'deadline_ms']);
+  need(d.raw_positions, 'raw_positions', ['id', 'singular_name_short']);
+  return {
+    elements: d.raw_players.map(r => nums(r, ['id', 'team', 'element_type', 'now_cost'])),
+    teams: d.raw_teams.map(r => nums(r, ['id', 'strength', 'strength_overall_home', 'strength_overall_away', 'strength_attack_home', 'strength_attack_away', 'strength_defence_home', 'strength_defence_away'])),
+    events: d.raw_events.map(r => ({ id: N(r.id), name: r.name, deadline_time: isoMs(r.deadline_ms), finished: B(r.finished), is_current: B(r.is_current), is_next: B(r.is_next) })),
+    element_types: d.raw_positions.map(r => nums(r, ['id']))
+  };
+}
+function buildFixtures(rows) {
+  need(rows, 'raw_fixtures', ['id', 'event', 'team_h', 'team_a']);
+  return rows.map(r => ({ id: N(r.id), event: N(r.event), team_h: N(r.team_h), team_a: N(r.team_a), team_h_difficulty: N(r.team_h_difficulty), team_a_difficulty: N(r.team_a_difficulty),
+    kickoff_time: isoMs(r.kickoff_ms), started: B(r.started), finished: B(r.finished), team_h_score: N(r.team_h_score), team_a_score: N(r.team_a_score) }));
+}
+function buildLive(rows) {
+  if (!rows.length) return null;
+  need(rows, 'raw_live', ['gw', 'id', 'total_points']);
+  const keys = ['minutes', 'goals_scored', 'assists', 'clean_sheets', 'goals_conceded', 'bonus', 'bps', 'saves', 'total_points'];
+  return { gw: N(rows[0].gw), name: rows[0].gw_name, finished: B(rows[0].finished),
+    elements: rows.map(r => ({ id: N(r.id), stats: Object.fromEntries(keys.map(k => [k, N(r[k])])) })) };
+}
+async function loadSheetTabs(tabs, force) {
+  const rs = await Promise.all(tabs.map(t => fetchSheetTab(t, force))), data = {}, order = { 'live-api': 0, cache: 1, 'stale-cache': 2 };
+  tabs.forEach((t, i) => data[t] = rs[i].data);
+  return { data, t: Math.min(...rs.map(r => r.t)), source: rs.reduce((a, r) => order[r.source] > order[a] ? r.source : a, 'live-api'), error: (rs.find(r => r.error) || {}).error };
+}
+async function loadMeta(force) {
+  try { const r = await fetchSheetTab('raw_meta', force), m = r.data[0]; state.sheetMeta = m && N(m.updated_ms) ? { updated: N(m.updated_ms), gw: m.gw_name } : null; }
+  catch { state.sheetMeta = null; }
+}
+function sheetInfo() {
+  if (!useSheet()) return '<li><b>source</b> FPL API (direct or proxy)</li>';
+  const m = state.sheetMeta, age = m ? Date.now() - m.updated : null, old = age !== null && age > 3 * 3600e3;
+  return '<li class="' + (m && !old ? 'ok' : 'warn') + '"><b>sheet</b> ' + (m ? 'last updated by the script ' + timeAgo(m.updated) + (old ? ' (older than 3 hours: check the Apps Script trigger)' : '') : 'update time unknown (tab raw_meta missing)') + '</li>';
+}
+
+/* ---------- Refresh management (sheet or API) ---------- */
+async function applyBootstrap(force) {
+  if (useSheet()) {
+    const r = await loadSheetTabs(SHEET_TABS, force); ingestBootstrap(buildBootstrap(r.data));
+    state.src.bootstrap = { source: r.source, t: r.t, kind: 'sheet', apiError: r.error && r.error.message };
+    await loadMeta(force); return;
+  }
+  const r = await fetchBootstrap(force); ingestBootstrap(r.data);
+  state.src.bootstrap = { source: r.source, t: r.t, apiError: r.error && r.error.message };
+}
+async function applyFixtures(force) {
+  if (useSheet()) {
+    const r = await fetchSheetTab('raw_fixtures', force); ingestFixtures(buildFixtures(r.data));
+    state.src.fixtures = { source: r.source, t: r.t, kind: 'sheet', apiError: r.error && r.error.message }; return;
+  }
+  const r = await fetchFixtures(force); ingestFixtures(r.data);
+  state.src.fixtures = { source: r.source, t: r.t, apiError: r.error && r.error.message };
+}
+async function applyLive(force) {
+  if (useSheet()) {
+    const r = await fetchSheetTab('raw_live', force); state.live = buildLive(r.data);
+    state.src.live = { source: r.source, t: r.t, kind: 'sheet', apiError: r.error && r.error.message }; return;
+  }
+  const g = state.gw, ev = g && (g.cur || g.last);
+  if (!ev) { state.live = null; return; }
+  const r = await fetchLiveGameweek(ev.id, force);
+  if (!r.data || !Array.isArray(r.data.elements)) throw new Error('Unexpected response structure from live endpoint');
+  state.live = { gw: ev.id, name: ev.name, finished: !!ev.finished, elements: r.data.elements };
+  state.src.live = { source: r.source, t: r.t, apiError: r.error && r.error.message };
+}
+async function refresh(parts, force) {
+  if (state.busy) return;
+  state.busy = true; renderAll('Loading ' + parts.join(', ') + '…');
+  if (parts.includes('players')) await run('bootstrap', () => applyBootstrap(force));
+  if (parts.includes('fixtures')) await run('fixtures', () => applyFixtures(force));   // after players: needs team names
+  if (parts.includes('live')) await run('live', () => applyLive(force));
+  state.busy = false; renderAll('Done');
+}
+const refreshAllData = (force = true) => refresh(['players', 'fixtures', 'live'], force);
+
+/* ---------- Rendering ---------- */
+const charts = {};
+function draw(id, cfg) {
+  const empty = document.querySelector('.empty[data-for="' + id + '"]');
+  if (!window.Chart) { if (empty) empty.textContent = 'Chart.js could not be loaded (check your connection).'; return; }
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart($(id), cfg);
+  if (empty) empty.style.display = 'none';
+}
+function barCfg(labels, data, label, horizontal) {
+  return { type: 'bar', data: { labels, datasets: [{ label, data, backgroundColor: '#00e676', borderRadius: 4 }] },
+    options: { indexAxis: horizontal ? 'y' : 'x', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+      scales: { x: { grid: { color: '#243059' }, ticks: { color: '#8c97b8' } }, y: { grid: { color: '#243059' }, ticks: { color: '#8c97b8' } } } } };
+}
+function setNote(id, text, kind) { $(id).innerHTML = esc(text) + ' <span class="badge ' + kind + '">' + (kind === 'official' ? 'Official' : 'Estimate') + '</span>'; }
+
+function renderTop() {
+  const g = state.gw, s = state.src.bootstrap, dot = $('tbDot');
+  $('tbGw').textContent = g ? g.label : '–';
+  $('kpiGw').textContent = g && g.upcoming ? g.upcoming.id : '–';
+  $('tbDeadline').textContent = g && g.deadline ? new Date(g.deadline).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : (g && g.phase === 'ended' ? 'None' : '–');
+  let cls = 'dot', txt = 'Not connected';
+  if (state.busy) { cls = 'dot load'; txt = 'Loading…'; }
+  else if (s && s.source === 'live-api') { cls = 'dot ok'; txt = 'Connected' + (s.kind === 'sheet' ? ' to sheet' : ' (fresh)'); }
+  else if (s && s.source === 'cache') { cls = 'dot load'; txt = 'Cached data'; }
+  else if (s && s.source === 'stale-cache') { cls = 'dot err'; txt = 'Offline, cached data'; }
+  else if (state.err.bootstrap) { cls = 'dot err'; txt = 'Connection failed'; }
+  dot.className = cls; $('tbApi').textContent = txt; $('dcStatus').textContent = txt;
+  $('tbRefresh').textContent = s ? new Date(s.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (s.source === 'live-api' ? '' : ' (cached)') : 'Never';
+  $('dcRefresh').textContent = $('tbRefresh').textContent;
+  $('refreshBtn').disabled = state.busy;
+}
+
+function renderBanners() {
+  const errs = Object.entries(state.err).filter(([, e]) => e);
+  const cors = errs.some(([, e]) => e.cors);
+  $('errorText').textContent = errs.map(([k, e]) => k + ': ' + e.message).join('. ') +
+    (cors ? (useSheet() ? '. The browser could not load the sheet data. If you use the Apps Script web app, deploy it with "Who has access: Anyone". If you use the sheet link, share it as "Anyone with the link can view".' : '. This is usually a CORS restriction (common when index.html is opened from a file) or no internet. Set a proxy URL in Data Center.') : '');
+  $('errorBanner').classList.toggle('show', errs.length > 0);
+  const stale = Object.entries(state.src).filter(([, s]) => s.source !== 'live-api');
+  $('cacheText').textContent = stale.map(([k, s]) => k + ' from ' + timeAgo(s.t) + (s.source === 'stale-cache' ? ' (API unreachable)' : '')).join('; ') + '. Not real-time.';
+  $('cacheBanner').classList.toggle('show', stale.length > 0);
+}
+
+function renderOverview() {
+  const P = state.players; if (!P.length) return;
+  const by = k => P.filter(p => p[k] !== null).sort((a, b) => b[k] - a[k]);
+  const tp = by('totalPoints'), tf = by('form');
+  $('kpiPlayers').textContent = P.length;
+  $('kpiAvg').textContent = fmt(tp.reduce((a, p) => a + p.totalPoints, 0) / (tp.length || 1));
+  if (tp[0]) { $('kpiTopPlayer').textContent = tp[0].name; setNote('kpiTopPlayerNote', tp[0].teamShortName + ', ' + tp[0].totalPoints + ' pts', 'official'); }
+  if (tf[0]) { $('kpiForm').textContent = tf[0].name; setNote('kpiFormNote', 'form ' + tf[0].form, 'official'); }
+  const byTeam = new Map();
+  P.forEach(p => byTeam.set(p.teamShortName, (byTeam.get(p.teamShortName) || 0) + (p.totalPoints || 0)));
+  const teams = [...byTeam].sort((a, b) => b[1] - a[1]);
+  if (teams[0]) { $('kpiTopTeam').textContent = teams[0][0]; setNote('kpiTopTeamNote', 'sum of player points: ' + teams[0][1], 'derived'); }
+  const val = P.filter(p => p.ppm !== null && (p.minutes || 0) >= 450).sort((a, b) => b.ppm - a.ppm)[0];
+  if (val) { $('kpiValue').textContent = val.name; setNote('kpiValueNote', fmt(val.ppm) + ' pts per £m (450+ min)', 'derived'); }
+
+  draw('chTopPoints', barCfg(tp.slice(0, 10).map(p => p.name), tp.slice(0, 10).map(p => p.totalPoints), 'Points', true));
+  draw('chTopForm', barCfg(tf.slice(0, 10).map(p => p.name), tf.slice(0, 10).map(p => p.form), 'Form', true));
+  const posSum = new Map();
+  P.forEach(p => posSum.set(p.position, (posSum.get(p.position) || 0) + (p.totalPoints || 0)));
+  draw('chPosition', { type: 'doughnut', data: { labels: [...posSum.keys()], datasets: [{ data: [...posSum.values()], backgroundColor: ['#4cc9f0', '#00e676', '#f2c14e', '#ef5b5b'], borderColor: '#111a35' }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#8c97b8' } } } } });
+  draw('chTeams', barCfg(teams.map(t => t[0]), teams.map(t => t[1]), 'Points', false));
+
+  // Quick recommendations: form 40% + points per game 30% + points per £m 30%, active players with 450+ minutes
+  const ranked = scoreMap(), best = f => ranked.find(r => f(r.p));
+  const recs = { overall: best(() => true), budget: best(r => r.price <= 6.0), diff: best(r => r.ownership !== null && r.ownership < 10),
+    def: best(r => r.position === 'DEF'), mid: best(r => r.position === 'MID'), fwd: best(r => r.position === 'FWD') };
+  document.querySelectorAll('[data-rec]').forEach(el => {
+    const r = recs[el.dataset.rec], why = el.nextElementSibling;
+    el.textContent = r ? r.p.name : 'n/a';
+    why.textContent = r ? r.p.teamShortName + ', £' + fmt(r.p.price) + 'm, form ' + r.p.form + ', ' + fmt(r.p.ownership) + '% owned. Heuristic score ' + r.s.toFixed(2) : 'Not enough data';
+  });
+}
+
+function renderData(msg) {
+  $('dcPlayers').textContent = state.players.length;
+  $('dcFixtures').textContent = state.fixtures.length;
+  $('dcProgress').textContent = state.busy ? msg : (msg === 'Done' ? 'Last action finished' : 'Idle');
+  $('dcValidation').innerHTML = validateData().map(c => '<li class="' + (c.ok ? 'ok' : c.warn ? 'warn' : 'bad') + '"><b>' + (c.ok ? 'Pass' : c.warn ? 'Check' : 'Fail') + '</b> ' + esc(c.name) + ': ' + esc(c.detail) + '</li>').join('');
+  const lab = { 'live-api': 'fresh from API', cache: 'cached (within expiry)', 'stale-cache': 'stale cache, API failed' };
+  $('dcCache').innerHTML = ['bootstrap', 'fixtures', 'live'].map(k => { const s = state.src[k];
+    return '<li class="' + (s ? (s.source === 'live-api' ? 'ok' : 'warn') : '') + '"><b>' + k + '</b> ' + (s ? lab[s.source] + ', ' + timeAgo(s.t) : 'not loaded') + '</li>'; }).join('') + sheetInfo();
+  renderLive();
+}
+function renderLive() {
+  const L = state.live, box = $('dcLive');
+  if (!L) { $('dcLiveNote').textContent = state.err.live ? 'Could not load: ' + state.err.live.message : 'No gameweek data loaded yet.'; box.innerHTML = ''; return; }
+  const s = state.src.live, byId = new Map(state.players.map(p => [p.id, p]));
+  $('dcLiveNote').innerHTML = esc(L.name) + ': ' + (L.finished ? 'final points' : 'live points, provisional until the gameweek is confirmed') + ' (' + (s.source === 'live-api' ? 'fetched ' : 'cached ') + timeAgo(s.t) + ') <span class="badge official">Official</span>';
+  const rows = L.elements.filter(e => e.stats).sort((a, b) => b.stats.total_points - a.stats.total_points).slice(0, 10);
+  box.innerHTML = '<table class="mini"><tr><th>Player</th><th>Min</th><th>G</th><th>A</th><th>Bonus</th><th>BPS</th><th>Pts</th></tr>' +
+    rows.map(e => { const p = byId.get(e.id), t = e.stats; return '<tr><td>' + esc(p ? p.name : '#' + e.id) + '</td><td>' + t.minutes + '</td><td>' + t.goals_scored + '</td><td>' + t.assists + '</td><td>' + t.bonus + '</td><td>' + t.bps + '</td><td><b>' + t.total_points + '</b></td></tr>'; }).join('') + '</table>';
+}
+function renderAll(msg) { renderTop(); renderBanners(); renderOverview(); renderData(msg); renderPlayers(); renderFixtures(); try { rerenderAll35(); } catch (e) { console.error(e); } tick(); }
+function tick() {
+  const g = state.gw, el = $('kpiCountdown');
+  if (!g) { el.textContent = '–'; return; }
+  if (g.phase === 'ended') { el.textContent = 'Season over'; return; }
+  if (!g.deadline) { el.textContent = '–'; return; }
+  let s = Math.floor((new Date(g.deadline) - Date.now()) / 1000);
+  if (s <= 0) { el.textContent = 'Deadline passed'; return; }
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  el.textContent = (d ? d + 'd ' : '') + h + 'h ' + m + 'm ' + (s % 60) + 's';
+}
+
+/* ---------- CSV export (uses loaded data only; unavailable values stay empty) ---------- */
+function downloadCSV(name, headers, rows) {
+  if (!rows.length) { $('dcProgress').textContent = 'Nothing to export yet. Load data first.'; return; }
+  const q = v => { if (v === null || v === undefined) return ''; const s = String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const csv = [headers.join(','), ...rows.map(r => r.map(q).join(','))].join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const exportPlayers = () => downloadCSV('fpl-players.csv', ['Player ID','Name','Team','Position','Price','Points','Form','Ownership','Goals','Assists','xG','xA','xGI','Minutes','ICT','EP Next'],
+  state.players.map(p => [p.id, p.name, p.teamName, p.position, p.price, p.totalPoints, p.form, p.ownership, p.goals, p.assists, p.xG, p.xA, p.xGI, p.minutes, p.ictIndex, p.epNext]));
+const exportFixtures = () => downloadCSV('fpl-fixtures.csv', ['Fixture ID','Gameweek','Home Team','Away Team','Home Difficulty','Away Difficulty','Kickoff','Status'],
+  state.fixtures.map(f => [f.fixtureId, f.gameweek, f.homeTeam, f.awayTeam, f.homeDifficulty, f.awayDifficulty, f.kickoffTime, f.finished ? 'Finished' : f.started ? 'In progress' : 'Scheduled']));
+const exportLive = () => { const byId = new Map(state.players.map(p => [p.id, p]));
+  downloadCSV('fpl-gameweek-' + (state.live ? state.live.gw : 'live') + '.csv', ['Player','Minutes','Goals','Assists','Points','Bonus','BPS'],
+    (state.live ? state.live.elements : []).filter(e => e.stats).map(e => { const p = byId.get(e.id), t = e.stats; return [p ? p.name : 'ID ' + e.id, t.minutes, t.goals_scored, t.assists, t.total_points, t.bonus, t.bps]; })); };
+
+/* ---------- Navigation ---------- */
+function showPage(id) {
+  if (!PAGES[id]) id = 'overview';
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + id));
+  document.querySelectorAll('#nav button').forEach(b => { if (b.dataset.page === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  $('pageTitle').textContent = PAGES[id];
+  $('sidebar').classList.remove('open');
+  try { if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id); } catch (e) { /* sandboxed preview (about:srcdoc) forbids URL changes; navigation still works without it */ }
+  window.scrollTo({ top: 0 });
+  Object.values(charts).forEach(c => c.resize());
+}
+
+/* ---------- Event listeners ---------- */
+$('nav').addEventListener('click', e => { const b = e.target.closest('button[data-page]'); if (b) showPage(b.dataset.page); });
+$('menuBtn').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+$('refreshBtn').addEventListener('click', () => refreshAllData(true));
+$('btnAll').addEventListener('click', () => refreshAllData(true));
+$('btnPlayers').addEventListener('click', () => refresh(['players'], true));
+$('btnFixtures').addEventListener('click', () => refresh(['fixtures'], true));
+$('btnLive').addEventListener('click', () => refresh(['live'], true));
+$('btnClear').addEventListener('click', () => {
+  Object.keys(localStorage).filter(k => k.startsWith(LS) && k !== LS + 'proxy' && k !== LS + 'sheet' && k !== LS + 'webapp').forEach(k => localStorage.removeItem(k));
+  state.src = {}; $('dcProgress').textContent = 'Cache cleared. Data on screen stays until the next refresh.'; renderAll('Cache cleared');
+});
+$('exPlayers').addEventListener('click', exportPlayers);
+$('exFixtures').addEventListener('click', exportFixtures);
+$('exLive').addEventListener('click', exportLive);
+$('proxyInput').value = getProxy();
+$('proxySave').addEventListener('click', () => {
+  const v = $('proxyInput').value.trim();
+  if (v) localStorage.setItem(LS + 'proxy', v); else localStorage.removeItem(LS + 'proxy');
+  refreshAllData(true);
+});
+window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));
+setInterval(tick, 1000);
+
+/* =========================================================
+   STAGE 2.1: Player table, player drawer, fixture heatmap, rankings
+   ========================================================= */
+const deb = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const na = (v, d = 2) => { const n = num(v); return n === null ? 'N/A' : n.toFixed(d); };
+const avg2 = (a, b) => (num(a) === null || num(b) === null) ? null : (a + b) / 2;
+const STATUS = { a: 'Available', d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Unavailable', n: 'Not in squad' };
+
+/* ---------- Player table ---------- */
+const view = { q: '', pos: '', team: '', pmin: '', pmax: '', pts: '', form: '', own: '', sort: 'totalPoints', dir: -1, page: 0, sel: null };
+const PAGE = 25;
+const COLS = [['name','Player'],['teamShortName','Team'],['position','Pos'],['price','Price'],['totalPoints','Total pts'],['live','Live pts'],['epNext','xPts next GW'],
+  ['pointsPerGame','Pts/match'],['form','Form'],['ownership','Own %'],['goals','Goals'],['assists','Assists'],['xG','xG'],['xA','xA'],['xGI','xGI'],['minutes','Min'],['ictIndex','ICT']];
+
+function liveStats(id) {   // live endpoint stats for the loaded gameweek (not the same as event_points)
+  if (!state.live) return null;
+  if (state._lmSrc !== state.live) { state._lm = new Map(state.live.elements.map(e => [e.id, e.stats])); state._lmSrc = state.live; }
+  return state._lm.get(id) || null;
+}
+const livePts = p => { const s = liveStats(p.id); return s ? num(s.total_points) : null; };
+const val = (p, k) => k === 'live' ? livePts(p) : p[k];
+
+function filtered() {
+  const q = view.q.trim().toLowerCase(), n = v => v === '' ? null : Number(v);
+  const pmin = n(view.pmin), pmax = n(view.pmax), pts = n(view.pts), fm = n(view.form), ow = n(view.own);
+  return state.players.filter(p =>
+    (!q || (p.name + ' ' + p.firstName + ' ' + p.lastName).toLowerCase().includes(q)) &&
+    (!view.pos || p.position === view.pos) && (!view.team || String(p.teamId) === view.team) &&
+    (pmin === null || (p.price !== null && p.price >= pmin)) && (pmax === null || (p.price !== null && p.price <= pmax)) &&
+    (pts === null || (p.totalPoints !== null && p.totalPoints >= pts)) &&
+    (fm === null || (p.form !== null && p.form >= fm)) && (ow === null || (p.ownership !== null && p.ownership >= ow)));
+}
+function sorted(list) {
+  const k = view.sort, d = view.dir;
+  return list.sort((a, b) => { const x = val(a, k), y = val(b, k);
+    if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1;
+    return (typeof x === 'string' ? x.localeCompare(y) : x - y) * d; });
+}
+function fillSelect(id, label, items) {   // items: [value, text]; keeps the current selection
+  const el = $(id); if (el.options.length - 1 === items.length) return;
+  const cur = el.value; el.innerHTML = '<option value="">' + label + '</option>' + items.map(([v, t]) => '<option value="' + esc(v) + '">' + esc(t) + '</option>').join(''); el.value = cur;
+}
+function renderPlayers() {
+  fillSelect('fTeam', 'All teams', [...state.teams.values()].sort((a, b) => a.name.localeCompare(b.name)).map(t => [t.id, t.name]));
+  fillSelect('fPos', 'All positions', [...state.positions.values()].map(p => [p.singular_name_short, p.singular_name_short]));
+  const tbl = $('pTbl'), L = state.live;
+  $('pLiveNote').textContent = L ? 'Live pts: ' + L.name + ', ' + (L.finished ? 'final points from the live endpoint.' : 'in progress, provisional until bonus points are confirmed.') : 'Live pts: no live gameweek data loaded, so this column shows n/a.';
+  if (!state.players.length) { tbl.innerHTML = '<tr><td class="empty-row">' + (state.busy ? 'Loading players…' : 'No player data loaded. Check the Data Center.') + '</td></tr>'; $('pMeta').textContent = ''; return; }
+  const list = sorted(filtered()), pages = Math.max(1, Math.ceil(list.length / PAGE));
+  view.page = Math.min(view.page, pages - 1);
+  const f = (v, d) => v === null || v === undefined ? 'n/a' : Number(v).toFixed(d);
+  const head = '<thead><tr>' + COLS.map(([k, l]) => '<th data-k="' + k + '"' + (view.sort === k ? ' class="on"' : '') + '>' + l + (view.sort === k ? (view.dir < 0 ? ' ▾' : ' ▴') : '') + '</th>').join('') + '</tr></thead>';
+  const body = list.slice(view.page * PAGE, (view.page + 1) * PAGE).map(p => {
+    const s = liveStats(p.id), lp = livePts(p);
+    const tip = s ? 'Min ' + s.minutes + ', G ' + s.goals_scored + ', A ' + s.assists + ', Bonus ' + s.bonus + ', BPS ' + s.bps : 'No live data';
+    return '<tr data-id="' + p.id + '"' + (view.sel === p.id ? ' class="sel"' : '') + '><td>' + esc(p.name) + '</td><td>' + esc(p.teamShortName || 'n/a') + '</td><td>' + esc(p.position || 'n/a') + '</td><td>£' + f(p.price, 1) + 'm</td><td>' + f(p.totalPoints, 0) +
+      '</td><td title="' + esc(tip) + '">' + (lp === null ? 'n/a' : lp) + '</td><td>' + f(p.epNext, 1) + '</td><td>' + f(p.pointsPerGame, 1) + '</td><td>' + f(p.form, 1) + '</td><td>' + f(p.ownership, 1) + '</td><td>' + f(p.goals, 0) + '</td><td>' + f(p.assists, 0) +
+      '</td><td>' + f(p.xG, 2) + '</td><td>' + f(p.xA, 2) + '</td><td>' + f(p.xGI, 2) + '</td><td>' + f(p.minutes, 0) + '</td><td>' + f(p.ictIndex, 1) + '</td></tr>';
+  }).join('');
+  tbl.innerHTML = head + '<tbody>' + (body || '<tr><td class="empty-row" colspan="17">No players match these filters.</td></tr>') + '</tbody>';
+  $('pMeta').textContent = list.length + ' of ' + state.players.length + ' players';
+  $('pPage').textContent = 'Page ' + (view.page + 1) + ' of ' + pages;
+  $('pPrev').disabled = view.page === 0; $('pNext').disabled = view.page >= pages - 1;
+}
+
+/* ---------- Player drawer ---------- */
+function profileHTML(p) {
+  const f = (v, d) => v === null ? 'N/A' : Number(v).toFixed(d), a = p.availability, s = liveStats(p.id);
+  const stat = (l, v) => '<div class="ps"><span>' + l + '</span><b>' + v + '</b></div>';
+  return '<h2>' + esc(p.firstName + ' ' + p.lastName) + '</h2><p class="sub">' + esc(p.teamName || 'n/a') + ', ' + esc(p.position || 'n/a') + '</p><div class="pgrid">' +
+    stat('Price', '£' + f(p.price, 1) + 'm') + stat('Total pts', f(p.totalPoints, 0)) + stat('Form', f(p.form, 1)) + stat('xPts next GW', f(p.epNext, 1)) + stat('Owned', f(p.ownership, 1) + '%') + stat('Minutes', f(p.minutes, 0)) +
+    stat('Goals', f(p.goals, 0)) + stat('Assists', f(p.assists, 0)) + stat('xG', f(p.xG, 2)) + stat('xA', f(p.xA, 2)) + stat('xGI', f(p.xGI, 2)) + stat('ICT', f(p.ictIndex, 1)) +
+    stat('Status', STATUS[p.status] || esc(p.status || 'N/A')) + '</div>' +
+    '<p class="sub">Chance of playing: this round ' + (a.thisRound === null ? 'not stated' : a.thisRound + '%') + ', next round ' + (a.nextRound === null ? 'not stated' : a.nextRound + '%') + '. News: ' + esc(p.news || 'none') + '</p>' +
+    (s ? '<p class="sub">' + esc(state.live.name) + (state.live.finished ? ' (final)' : ' (live, provisional)') + ': ' + s.total_points + ' pts, ' + s.minutes + ' min, ' + s.goals_scored + ' G, ' + s.assists + ' A, ' + s.bonus + ' bonus, ' + s.bps + ' BPS</p>' : '');
+}
+function historyHTML(r) {
+  const d = r.data || {}, hist = d.history || [], fx = (d.fixtures || []).slice(0, 5);
+  const sn = id => (state.teams.get(id) || {}).short_name || '?';
+  const rows = hist.map(h => '<tr><td>' + h.round + '</td><td>' + sn(h.opponent_team) + '</td><td>' + (h.was_home ? 'H' : 'A') + '</td><td>' + h.minutes + '</td><td>' + h.goals_scored + '</td><td>' + h.assists + '</td><td>' + h.clean_sheets + '</td><td>' + h.bonus + '</td><td><b>' + h.total_points + '</b></td><td>' + na(h.expected_goals) + '</td><td>' + na(h.expected_assists) + '</td></tr>').join('');
+  const next = fx.map(x => { const home = x.is_home; return '<tr><td>' + (x.event === null ? 'TBC' : x.event) + '</td><td>' + sn(home ? x.team_a : x.team_h) + '</td><td>' + (home ? 'H' : 'A') + '</td><td><span class="fx fd' + (x.difficulty || 0) + '">' + (x.difficulty === null || x.difficulty === undefined ? 'n/a' : x.difficulty) + '</span></td></tr>'; }).join('');
+  return '<p class="sub">History ' + (r.source === 'live-api' ? 'fetched' : 'cached ' + timeAgo(r.t)) + (r.error ? ' (API unreachable)' : '') + ' <span class="badge official">Official</span></p>' +
+    (hist.length ? '<h3>Points by gameweek</h3><div class="chart-box" style="height:160px"><canvas id="dPts"></canvas></div><h3 style="margin-top:12px">Minutes by gameweek</h3><div class="chart-box" style="height:160px"><canvas id="dMin"></canvas></div><h3 style="margin-top:12px">xGI by gameweek</h3><div class="chart-box" style="height:160px" id="dXgiBox"><canvas id="dXgi"></canvas></div>' +
+      '<h3 style="margin-top:14px">Gameweek log</h3><div class="tblwrap"><table class="mini"><tr><th>GW</th><th>Opp</th><th>H/A</th><th>Min</th><th>G</th><th>A</th><th>CS</th><th>Bonus</th><th>Pts</th><th>xG</th><th>xA</th></tr>' + rows + '</table></div>' : '<p class="sub">No gameweek history yet this season.</p>') +
+    '<h3 style="margin-top:14px">Next fixtures</h3>' + (next ? '<table class="mini"><tr><th>GW</th><th>Opp</th><th>H/A</th><th>FDR</th></tr>' + next + '</table>' : '<p class="sub">No upcoming fixtures listed.</p>');
+}
+async function openPlayer(id) {
+  const p = state.players.find(x => x.id === id); if (!p) return;
+  view.sel = id; renderPlayers(); $('drawer').classList.add('open'); $('scrim').classList.add('show');
+  const body = $('dBody'); body.innerHTML = profileHTML(p) + '<p class="sub">Loading history…</p>';
+  try {
+    const r = await FPL.fetchPlayerHistory(id); if (view.sel !== id) return;
+    const hist = (r.data && r.data.history) || [];
+    body.innerHTML = profileHTML(p) + historyHTML(r);
+    if (!hist.length) return;
+    const lab = hist.map(h => 'GW' + h.round);
+    draw('dPts', barCfg(lab, hist.map(h => h.total_points), 'Points', false));
+    draw('dMin', barCfg(lab, hist.map(h => h.minutes), 'Minutes', false));
+    const xgi = hist.map(h => num(h.expected_goal_involvements));
+    if (xgi.every(v => v === null)) $('dXgiBox').innerHTML = '<div class="empty" style="position:static;height:100%">xGI history: N/A</div>';
+    else { const c = barCfg(lab, xgi, 'xGI', false); c.type = 'line'; c.data.datasets[0].borderColor = '#4cc9f0'; c.data.datasets[0].backgroundColor = '#4cc9f0'; draw('dXgi', c); }
+  } catch (e) { if (view.sel === id) body.innerHTML = profileHTML(p) + '<div class="banner show"><strong>Could not load history</strong>' + esc(e.message) + '</div>'; }
+}
+function closePlayer() { $('drawer').classList.remove('open'); $('scrim').classList.remove('show'); view.sel = null; renderPlayers(); }
+
+/* ---------- Fixtures: heatmap + rankings ---------- */
+const fxView = { n: 8 };
+function fxData(n) {
+  const open = state.events.find(e => !e.finished); if (!open) return null;
+  const start = open.id, last = Math.min(start + n - 1, Math.max(...state.events.map(e => e.id)));
+  const gws = []; for (let g = start; g <= last; g++) gws.push(g);
+  const m = new Map(); state.teams.forEach((t, id) => m.set(id, new Map(gws.map(g => [g, []]))));
+  state.fixtures.forEach(f => {
+    if (f.gameweek === null || f.gameweek < start || f.gameweek > last) return;
+    const h = m.get(f.homeTeamId), a = m.get(f.awayTeamId);
+    if (h && h.has(f.gameweek)) h.get(f.gameweek).push({ f, opp: f.awayTeamId, home: true, d: f.homeDifficulty });
+    if (a && a.has(f.gameweek)) a.get(f.gameweek).push({ f, opp: f.homeTeamId, home: false, d: f.awayDifficulty });
+  });
+  return { gws, m };
+}
+const tShort = id => (state.teams.get(id) || {}).short_name || '?';
+function rankCard(title, hint, rows, key, dec) {
+  return '<div class="card"><h3>' + title + '</h3><p class="sub">' + hint + '</p><table class="mini"><tr><th>Team</th><th>' + key[1] + '</th><th>Avg FDR</th><th>H/A</th><th>GF/GA</th></tr>' +
+    rows.slice(0, 10).map(r => '<tr><td>' + esc(r.t.short_name) + '</td><td><b>' + (r[key[0]] === null ? 'n/a' : r[key[0]].toFixed(dec)) + '</b></td><td>' + (r.fdr === null ? 'n/a' : r.fdr.toFixed(2)) + '</td><td>' + r.h + '/' + r.a + '</td><td>' + (r.att === null ? 'n/a' : r.att.toFixed(1)) + '/' + (r.def === null ? 'n/a' : r.def.toFixed(1)) + '</td></tr>').join('') + '</table></div>';
+}
+function renderFixtures() {
+  const heat = $('heat'), d = state.teams.size && state.fixtures.length ? fxData(fxView.n) : null;
+  if (!d) { heat.innerHTML = '<tr><td class="empty-row">' + (state.busy ? 'Loading fixtures…' : (state.fixtures.length ? 'No upcoming gameweeks (season finished).' : 'No fixture data loaded. Check the Data Center.')) + '</td></tr>'; $('rankGrid').innerHTML = ''; $('fxMeta').textContent = ''; return; }
+  $('fxMeta').textContent = 'GW' + d.gws[0] + ' to GW' + d.gws[d.gws.length - 1] + ' (fixtures with a set gameweek only)';
+  const teams = [...state.teams.values()].sort((a, b) => a.name.localeCompare(b.name));
+  heat.innerHTML = '<thead><tr><th>Team</th>' + d.gws.map(g => '<th>GW' + g + '</th>').join('') + '</tr></thead><tbody>' + teams.map(t =>
+    '<tr><td class="tn">' + esc(t.name) + '</td>' + d.gws.map(g => { const xs = d.m.get(t.id).get(g);
+      return '<td>' + (xs.length ? xs.map(x => '<div class="fx fd' + (x.d || 0) + '" data-f="' + x.f.fixtureId + '" data-t="' + t.id + '">' + esc(tShort(x.opp)) + ' (' + (x.home ? 'H' : 'A') + ') ' + (x.d === null ? '?' : x.d) + '</div>').join('') : '<div class="fx fd0">–</div>') + '</td>'; }).join('') + '</tr>').join('') + '</tbody>';
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const gfga = new Map();   // goals for/against from finished fixtures (official scores)
+  state.fixtures.filter(f => f.finished && f.homeScore !== null && f.awayScore !== null).forEach(f => {
+    [[f.homeTeamId, f.homeScore, f.awayScore], [f.awayTeamId, f.awayScore, f.homeScore]].forEach(([t, gf, ga]) => { const o = gfga.get(t) || { gf: 0, ga: 0, n: 0 }; o.gf += gf; o.ga += ga; o.n++; gfga.set(t, o); });
+  });
+  const rows = teams.map(t => { const all = [...d.m.get(t.id).values()].flat();
+    return { t, h: all.filter(x => x.home).length, a: all.filter(x => !x.home).length, fdr: avg(all.map(x => x.d).filter(v => v !== null)),
+      att: gfga.has(t.id) ? gfga.get(t.id).gf / gfga.get(t.id).n : null, def: gfga.has(t.id) ? gfga.get(t.id).ga / gfga.get(t.id).n : null, home: num(t.strength_overall_home), away: num(t.strength_overall_away) }; });
+  const by = (k, dir) => rows.filter(r => r[k] !== null).sort((a, b) => (a[k] - b[k]) * dir);
+  $('rankGrid').innerHTML = rankCard('Best upcoming fixtures', 'Lowest average FDR over the period', by('fdr', 1), ['fdr', 'Avg FDR'], 2) +
+    rankCard('Strongest attack', 'Goals scored per match this season', by('att', -1), ['att', 'GF/match'], 2) + rankCard('Strongest defence', 'Goals conceded per match (fewer is better)', by('def', 1), ['def', 'GA/match'], 2) +
+    rankCard('Best home teams', 'FPL overall home strength', by('home', -1), ['home', 'Home'], 0) + rankCard('Best away teams', 'FPL overall away strength', by('away', -1), ['away', 'Away'], 0);
+}
+function showFixture(el) {
+  const f = state.fixtures.find(x => x.fixtureId === Number(el.dataset.f)), tid = Number(el.dataset.t); if (!f) return;
+  const home = f.homeTeamId === tid, opp = home ? f.awayTeam : f.homeTeam, d = home ? f.homeDifficulty : f.awayDifficulty;
+  $('fxDetail').innerHTML = '<b>' + esc(state.teams.get(tid).name) + '</b> vs <b>' + esc(opp) + '</b> (' + (home ? 'home' : 'away') + '), GW' + f.gameweek + '. Kickoff: ' + (f.kickoffTime ? new Date(f.kickoffTime).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) : 'TBC') +
+    '. Official FDR for ' + esc(state.teams.get(tid).short_name) + ': <b>' + (d === null ? 'n/a' : d) + '</b>' + (f.finished ? '. Final score ' + f.homeScore + '-' + f.awayScore : f.started ? '. In progress' : '') + '.';
+}
+
+/* ---------- Stage 2.1 listeners ---------- */
+const rerender = deb(() => renderPlayers(), 250);
+[['fQ','q'],['fPos','pos'],['fTeam','team'],['fPmin','pmin'],['fPmax','pmax'],['fPts','pts'],['fForm','form'],['fOwn','own']].forEach(([id, k]) =>
+  $(id).addEventListener('input', e => { view[k] = e.target.value; view.page = 0; rerender(); }));
+$('fReset').addEventListener('click', () => { ['fQ','fPos','fTeam','fPmin','fPmax','fPts','fForm','fOwn'].forEach(id => $(id).value = ''); Object.assign(view, { q:'', pos:'', team:'', pmin:'', pmax:'', pts:'', form:'', own:'', page:0 }); renderPlayers(); });
+$('pTbl').addEventListener('click', e => {
+  const th = e.target.closest('th[data-k]');
+  if (th) { const k = th.dataset.k; if (view.sort === k) view.dir *= -1; else { view.sort = k; view.dir = (k === 'name' || k === 'teamShortName' || k === 'position') ? 1 : -1; } view.page = 0; renderPlayers(); return; }
+  const tr = e.target.closest('tr[data-id]'); if (tr) openPlayer(Number(tr.dataset.id));
+});
+$('pPrev').addEventListener('click', () => { view.page--; renderPlayers(); });
+$('pNext').addEventListener('click', () => { view.page++; renderPlayers(); });
+$('dClose').addEventListener('click', closePlayer);
+$('scrim').addEventListener('click', closePlayer);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && view.sel !== null) closePlayer(); });
+$('fxN').addEventListener('change', e => { fxView.n = Number(e.target.value); renderFixtures(); });
+$('heat').addEventListener('click', e => { const el = e.target.closest('.fx[data-f]'); if (el) showFixture(el); });
+
+$('sheetInput').value = localStorage.getItem(LS + 'sheet') === null ? DEFAULT_SHEET : localStorage.getItem(LS + 'sheet');
+$('sheetSave').addEventListener('click', () => {
+  localStorage.setItem(LS + 'sheet', parseSheetId($('sheetInput').value));   // empty value switches back to the FPL API
+  state.src = {}; state.sheetMeta = null; refreshAllData(true);
+});
+
+$('webappInput').value = getWebApp();
+$('webappSave').addEventListener('click', () => {
+  const v = $('webappInput').value.trim();
+  if (v) localStorage.setItem(LS + 'webapp', v); else localStorage.removeItem(LS + 'webapp');
+  bundle = null; state.src = {}; state.sheetMeta = null; refreshAllData(true);
+});
+
+/* =========================================================
+   STAGES 3-5: xPts projection, Scout, Captaincy, Transfers, Squad
+   xPts is a transparent HEURISTIC ESTIMATE (not a trained model); see methodology note on the Scout page.
+   ========================================================= */
+const sum = a => a.reduce((x, y) => x + y, 0);
+const lbl = p => p.name + ' (' + p.teamShortName + ')';
+const plabel = p => p.name + ' (' + p.teamShortName + ', ' + p.position + ')';
+const tbl = (head, rows) => '<div class="tblwrap"><table class="mini"><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr>' + rows.join('') + '</table></div>';
+const trow = (id, cells) => '<tr' + (id ? ' data-id="' + id + '" class="clk"' : '') + '>' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>';
+const POS_ORDER = ['GKP', 'DEF', 'MID', 'FWD'], LIMIT = { GKP: 2, DEF: 5, MID: 5, FWD: 3 };
+
+/* ---------- Projection engine ---------- */
+const proj = { mode: localStorage.getItem(LS + 'xpmode') || 'model' };   // model | blend | official (next GW only)
+let _ctx = null;
+function getCtx() {
+  const up = state.gw && state.gw.upcoming;
+  if (!up || !state.players.length || !state.fixtures.length) return null;
+  const key = up.id + ':' + state.players.length + ':' + state.fixtures.length;
+  if (_ctx && _ctx.key === key) return _ctx;
+  const gws = []; for (let g = up.id; g < up.id + 8 && g <= 38; g++) gws.push(g);
+  const fm = new Map();
+  state.fixtures.forEach(f => {
+    if (!gws.includes(f.gameweek)) return;
+    [[f.homeTeamId, true, f.homeDifficulty, f.awayTeamId], [f.awayTeamId, false, f.awayDifficulty, f.homeTeamId]].forEach(([t, h, d, o]) => {
+      const k = t + '_' + f.gameweek; if (!fm.has(k)) fm.set(k, []); fm.get(k).push({ h, d, o });
+    });
+  });
+  return _ctx = { key, gws, fm, played: Math.max(1, state.events.filter(e => e.finished).length), xp: new Map() };
+}
+function xpArr(p) {   // expected points for each of the next 5 gameweeks
+  const c = getCtx(); if (!c) return null;
+  if (c.xp.has(p.id)) return c.xp.get(p.id);
+  const ppg = p.pointsPerGame === null ? 0 : p.pointsPerGame, form = p.form === null ? ppg : p.form, mins = p.minutes || 0;
+  let base = 0.5 * ppg + 0.5 * form;
+  if ((p.position === 'MID' || p.position === 'FWD') && mins >= 180 && p.xG !== null && p.xA !== null)   // attackers: add expected goal/assist returns per 90
+    base = 0.35 * ppg + 0.35 * form + 0.3 * (2 + (p.xG * (p.position === 'FWD' ? 4 : 5) + p.xA * 3) / (mins / 90));
+  const share = Math.min(1, (p.minutes || 0) / (c.played * 90) * 1.1);
+  const ch = p.availability.nextRound !== null ? p.availability.nextRound / 100 : (p.status === 'a' ? 1 : 0);
+  const out = c.gws.map((g, i) => {
+    const fx = c.fm.get(p.teamId + '_' + g) || []; if (!fx.length) return 0;
+    const av = i === 0 ? ch : (ch >= 0.5 ? 1 : ch);   // later weeks: assume players with 50%+ chance are back
+    let v = base * share * av * sum(fx.map(f => 1 + (3 - (f.d === null ? 3 : f.d)) * 0.1 + (f.h ? 0.05 : -0.05)));
+    if (i === 0 && p.epNext !== null) { if (proj.mode === 'blend') v = 0.5 * v + 0.5 * p.epNext; else if (proj.mode === 'official') v = p.epNext; }   // Official = FPL ep_next
+    return v;
+  });
+  c.xp.set(p.id, out); return out;
+}
+const T = (p, n) => sum(xpArr(p).slice(0, n));
+const chips = (p, n, from = 0) => { const c = getCtx(); return c.gws.slice(from, from + n).map(g => { const fx = c.fm.get(p.teamId + '_' + g) || [];
+  return fx.length ? fx.map(f => '<span class="fx fd' + (f.d || 0) + '">' + esc(tShort(f.o)) + ' ' + (f.h ? 'H' : 'A') + '</span>').join('') : '<span class="fx fd0">–</span>'; }).join(' '); };
+const stat = p => p.status === 'a' && (p.availability.nextRound === null || p.availability.nextRound === 100) ? 'OK' : (STATUS[p.status] || '?') + (p.availability.nextRound !== null ? ' ' + p.availability.nextRound + '%' : '');
+const none = id => { const el = $(id); el.innerHTML = '<p class="sub">Waiting for player and fixture data. Check the Data Center.</p>'; };
+
+/* ---------- Scout ---------- */
+function renderScout() {
+  if (!getCtx()) return none('scoutBody');
+  const n = Number($('scN').value), v = $('scView').value;
+  let L = state.players.filter(p => p.status !== 'u' && T(p, n) > 0);
+  if (POS_ORDER.includes(v)) L = L.filter(p => p.position === v);
+  if (v === 'BUDGET') L = L.filter(p => p.price <= 5.5);
+  if (v === 'DIFF') L = L.filter(p => p.ownership !== null && p.ownership < 10);
+  const key = v === 'VALUE' ? p => T(p, n) / p.price : p => T(p, n);
+  L.sort((a, b) => key(b) - key(a));
+  $('scoutBody').innerHTML = tbl(['Player', 'Pos', 'Price', 'Own %', 'Model xPts (' + n + ' GW)', 'FPL ep_next (official)', 'xPts per £m', 'Form', 'xG', 'xA', 'xGI', 'Status', 'Fixtures'],
+    L.slice(0, 25).map(p => trow(p.id, [esc(lbl(p)), p.position, '£' + fmt(p.price, 1) + 'm', fmt(p.ownership, 1), '<b>' + T(p, n).toFixed(1) + '</b>', fmt(p.epNext, 1), (T(p, n) / p.price).toFixed(2), fmt(p.form, 1), fmt(p.xG, 2), fmt(p.xA, 2), fmt(p.xGI, 2), stat(p), chips(p, n)])));
+}
+
+/* ---------- Captaincy ---------- */
+function risks(p) {
+  const c = getCtx(), r = [], fx = c.fm.get(p.teamId + '_' + c.gws[0]) || [];
+  if (stat(p) !== 'OK') r.push(stat(p));
+  if ((p.minutes || 0) / (c.played * 90) < 0.6) r.push('Rotation risk');
+  if (!fx.length) r.push('Blank GW'); else { if (fx.length > 1) r.push('Double GW'); if (fx.some(f => (f.d || 3) >= 4)) r.push('Tough fixture'); if (fx.every(f => !f.h)) r.push('Away'); }
+  return r.length ? r.join(', ') : 'None flagged';
+}
+function renderCaptain() {
+  if (!getCtx()) return none('cpBody');
+  const sp = squadPlayers(), mine = $('cpMine').checked && sp.length > 0, g0 = p => xpArr(p)[0];
+  const pool = (mine ? sp : state.players).filter(p => p.status !== 'u' && g0(p) > 0).sort((a, b) => g0(b) - g0(a));
+  const diff = state.players.filter(p => p.status === 'a' && g0(p) > 0 && p.ownership !== null && p.ownership < 10 && (p.minutes || 0) / (getCtx().played * 90) >= 0.6).sort((a, b) => g0(b) - g0(a))[0];
+  $('cpCards').innerHTML = [['Captain', pool[0]], ['Vice-captain', pool[1]], ['Alternative', pool[2]], ['Differential (under 10% owned)', diff]].map(([r, p]) =>
+    '<div class="card rec"><span class="role">' + r + '</span><span class="who">' + (p ? esc(lbl(p)) : 'n/a') + '</span><span class="why">' + (p ? 'xPts ' + g0(p).toFixed(1) + ' (estimate). ' + chips(p, 1) + '<br>Risk: ' + esc(risks(p)) : 'No candidate') + '</span></div>').join('');
+  $('cpBody').innerHTML = tbl(['Player', 'xPts next GW (est.)', 'FPL ep_next', 'Fixture', 'Form', 'xGI', 'Own %', 'Risk flags'],
+    pool.slice(0, 10).map(p => trow(p.id, [esc(lbl(p)), '<b>' + g0(p).toFixed(1) + '</b>', fmt(p.epNext, 1), chips(p, 1), fmt(p.form, 1), fmt(p.xGI, 2), fmt(p.ownership, 1), esc(risks(p))])));
+}
+
+/* ---------- Squad state ---------- */
+const squad = (() => { try { const s = JSON.parse(localStorage.getItem(LS + 'squad')); if (s && Array.isArray(s.ids)) return { ids: s.ids, budget: s.budget || 100, ft: s.ft === undefined ? 1 : s.ft, entry: s.entry || '', snaps: s.snaps || {} }; } catch {} return { ids: [], budget: 100, ft: 1, entry: '', snaps: {} }; })();
+const saveSquad = () => { try { localStorage.setItem(LS + 'squad', JSON.stringify(squad)); } catch {} };
+const squadPlayers = () => squad.ids.map(id => state.players.find(p => p.id === id)).filter(Boolean);
+const squadCost = () => sum(squadPlayers().map(p => p.price || 0));
+function canAdd(p) {
+  const sp = squadPlayers();
+  if (sp.length >= 15) return 'Squad is full (15)';
+  if (sp.filter(x => x.position === p.position).length >= LIMIT[p.position]) return 'Already ' + LIMIT[p.position] + ' ' + p.position;
+  if (sp.filter(x => x.teamId === p.teamId).length >= 3) return 'Max 3 from ' + p.teamShortName;
+  if (squadCost() + p.price > squad.budget + 1e-9) return 'Over budget';
+  return null;
+}
+function bestXI(sp, i) {   // best valid XI by projected points for gameweek index i
+  const v = p => (xpArr(p) || [])[i] || 0, by = pos => sp.filter(p => p.position === pos).sort((a, b) => v(b) - v(a));
+  const pools = { DEF: by('DEF'), MID: by('MID'), FWD: by('FWD') }, g = by('GKP'), need = { DEF: 3, MID: 2, FWD: 1 }, max = { DEF: 5, MID: 5, FWD: 3 }, cnt = { DEF: 0, MID: 0, FWD: 0 };
+  if (!g.length) return null;
+  const xi = [g[0]];
+  Object.keys(need).forEach(k => { for (let j = 0; j < need[k] && j < pools[k].length; j++) { xi.push(pools[k][j]); cnt[k]++; } });
+  [...pools.DEF.slice(cnt.DEF), ...pools.MID.slice(cnt.MID), ...pools.FWD.slice(cnt.FWD)].sort((a, b) => v(b) - v(a)).forEach(p => { if (xi.length < 11 && cnt[p.position] < max[p.position]) { xi.push(p); cnt[p.position]++; } });
+  const ranked = [...xi].sort((a, b) => v(b) - v(a));
+  return { xi, bench: [...g.slice(1), ...sp.filter(p => !xi.includes(p) && p.position !== 'GKP').sort((a, b) => v(b) - v(a))], cap: ranked[0], vice: ranked[1], total: sum(xi.map(v)) + v(ranked[0]), v };
+}
+
+/* ---------- Squad Builder ---------- */
+function renderSnaps() {
+  const k = Object.keys(squad.snaps).map(Number).sort((a, b) => b - a).slice(0, 6);
+  $('sqSnaps').innerHTML = k.length ? tbl(['Gameweek', 'Optimized XI points', 'Captain', 'Vice-captain', 'Saved'], k.map(g => { const x = squad.snaps[g]; return '<tr><td>GW' + g + '</td><td>' + x.total.toFixed(1) + '</td><td>' + esc(x.cap) + '</td><td>' + esc(x.vice) + '</td><td>' + timeAgo(x.at) + '</td></tr>'; })) : '<p class="sub">Recommendations are saved here once you have a full valid squad.</p>';
+}
+async function importSquad() {   // reads the public FPL team through the Apps Script web app (server-side, no CORS)
+  const id = $('sqEntry').value.trim(), msg = t => $('sqImportMsg').textContent = t, ev = state.gw && (state.gw.cur || state.gw.last);
+  if (!/^\d+$/.test(id)) return msg('Enter your numeric FPL team ID (it is in the URL of your team page: /entry/NUMBER/).');
+  if (!getWebApp()) return msg('Import needs the Apps Script web app. Set it in Data Center.');
+  if (!ev) return msg('No gameweek data loaded yet.');
+  msg('Importing…');
+  try {
+    const r = await jsonp(cb => getWebApp() + (getWebApp().includes('?') ? '&' : '?') + 'entry=' + id + '&gw=' + ev.id + '&callback=' + cb, 'Apps Script web app (team import). Redeploy the script with the latest version.', 30000);
+    if (r && r.tabs) throw new Error('The web app is still the old version. In Apps Script open Deploy, Manage deployments, edit the deployment, choose New version and Deploy.');
+    if (!r || !r.ok || !r.picks || !r.picks.picks) throw new Error((r && r.error) || 'Import failed: the response had no squad data');
+    squad.ids = r.picks.picks.map(x => x.element); squad.entry = id;
+    squad.budget = Math.round((squadCost() + r.picks.entry_history.bank / 10) * 10) / 10;   // keeps your real bank as the money left
+    saveSquad(); rerenderAll35();
+    msg('Imported the GW' + ev.id + ' squad, bank £' + (r.picks.entry_history.bank / 10).toFixed(1) + 'm. Transfers made after that deadline are not included, so edit the squad if needed. Set your free transfers below.');
+  } catch (e) { msg('Could not import: ' + e.message); }
+}
+function renderSquad() {
+  renderSnaps();
+  if (document.activeElement !== $('sqBudget')) $('sqBudget').value = squad.budget;
+  if (document.activeElement !== $('sqFT')) $('sqFT').value = squad.ft;
+  const sp = squadPlayers(), cost = squadCost(), ctx = getCtx(), msgs = [];
+  POS_ORDER.forEach(pos => { const n = sp.filter(p => p.position === pos).length; msgs.push('<span class="' + (n === LIMIT[pos] ? 'okc' : '') + '">' + pos + ' ' + n + '/' + LIMIT[pos] + '</span>'); });
+  const clubs = {}; sp.forEach(p => clubs[p.teamShortName] = (clubs[p.teamShortName] || 0) + 1);
+  const over = Object.entries(clubs).filter(([, n]) => n > 3).map(([t]) => t);
+  $('sqStatus').innerHTML = msgs.join(' | ') + ' | Players ' + sp.length + '/15 | Cost £' + cost.toFixed(1) + 'm | Left £' + (squad.budget - cost).toFixed(1) + 'm' +
+    (squad.budget - cost < -1e-9 ? ' <b class="bad">over budget</b>' : '') + (over.length ? ' <b class="bad">more than 3 from ' + over.join(', ') + '</b>' : '') + (sp.length === 15 && !over.length && squad.budget - cost >= -1e-9 ? ' <b class="okc">squad is valid</b>' : '');
+  const rows = [];
+  POS_ORDER.forEach(pos => { const L = sp.filter(p => p.position === pos);
+    L.forEach(p => rows.push(trow(p.id, [pos, esc(lbl(p)), '£' + fmt(p.price, 1) + 'm', ctx ? xpArr(p)[0].toFixed(1) : 'n/a', ctx ? T(p, 5).toFixed(1) : 'n/a', stat(p), '<button class="btn ghost" data-rm="' + p.id + '">Remove</button>'])));
+    for (let i = L.length; i < LIMIT[pos]; i++) rows.push('<tr><td>' + pos + '</td><td colspan="6" style="text-align:left;color:var(--muted)">empty slot</td></tr>'); });
+  $('sqSlots').innerHTML = tbl(['Pos', 'Player', 'Price', 'xPts next GW', 'xPts 5 GW', 'Status', ''], rows);
+  const q = $('sqQ').value.trim().toLowerCase(), pf = $('sqPos').value;
+  const res = !ctx ? [] : state.players.filter(p => p.status !== 'u' && !squad.ids.includes(p.id) && (!pf || p.position === pf) && (!q || (p.name + ' ' + p.firstName + ' ' + p.lastName).toLowerCase().includes(q))).sort((a, b) => T(b, 5) - T(a, 5)).slice(0, 12);
+  $('sqRes').innerHTML = tbl(['Player', 'Pos', 'Price', 'xPts 5 GW', ''], res.map(p => { const why = canAdd(p);
+    return trow(p.id, [esc(lbl(p)), p.position, '£' + fmt(p.price, 1) + 'm', T(p, 5).toFixed(1), '<button class="btn ghost" data-add="' + p.id + '"' + (why ? ' disabled title="' + esc(why) + '"' : '') + '>' + (why ? esc(why) : 'Add') + '</button>']); }));
+  if (!ctx || !sp.length) { $('sqLineup').innerHTML = '<p class="sub">Add players to see the recommended lineup.</p>'; $('sqOutlook').innerHTML = ''; return; }
+  const b = bestXI(sp, 0);
+  if (!b) { $('sqLineup').innerHTML = '<p class="sub">Add a goalkeeper to build a lineup.</p>'; return; }
+  const mark = p => (p === b.cap ? ' (C)' : p === b.vice ? ' (VC)' : '');
+  const lr = [...b.xi.sort((x, y) => POS_ORDER.indexOf(x.position) - POS_ORDER.indexOf(y.position) || b.v(y) - b.v(x)).map(p => trow(p.id, ['XI', esc(lbl(p)) + mark(p), p.position, b.v(p).toFixed(1), chips(p, 1)])),
+    ...b.bench.map((p, i) => trow(p.id, ['Bench ' + (i + 1), esc(lbl(p)), p.position, b.v(p).toFixed(1), chips(p, 1)]))];
+  $('sqLineup').innerHTML = '<p class="sub">Formation ' + ['DEF', 'MID', 'FWD'].map(k => b.xi.filter(p => p.position === k).length).join('-') + '. Optimized XI points for the next gameweek (captain doubled): <b>' + b.total.toFixed(1) + '</b>, an estimate and not a guarantee. ' + (b.xi.length < 11 ? 'Complete the squad for a full XI.' : '') + '</p>' + tbl(['Role', 'Player', 'Pos', 'xPts (est.)', 'Fixture'], lr);
+  if (b.xi.length === 11 && sp.length === 15) { squad.snaps[ctx.gws[0]] = { total: b.total, cap: b.cap.name, vice: b.vice.name, at: Date.now() }; saveSquad(); }
+  renderSnaps();
+  $('sqOutlook').innerHTML = tbl(['Gameweek', 'Best XI xPts (with captain)', 'Captain'], ctx.gws.slice(0, 5).map((g, i) => { const x = bestXI(sp, i); return '<tr><td>GW' + g + '</td><td>' + (x ? x.total.toFixed(1) : 'n/a') + '</td><td>' + (x ? esc(lbl(x.cap)) : 'n/a') + '</td></tr>'; }));
+}
+
+/* ---------- Transfer Hub ---------- */
+/* ---------- Decision engine: optimized points = best XI + captain bonus, summed over the next h gameweeks ---------- */
+const scoreSquad = (sp, h) => { let t = 0; for (let i = 0; i < h; i++) { const b = bestXI(sp, i); t += b ? b.total : 0; } return t; };
+function swapOk(sp, out, inn, budget) {
+  return inn.position === out.position && !sp.includes(inn) && sp.filter(x => x.teamId === inn.teamId && x !== out).length < 3 &&
+    sum(sp.map(x => x.price || 0)) - out.price + inn.price <= budget + 1e-9;
+}
+function candidates(pos, h) {
+  const L = state.players.filter(p => p.position === pos && p.status !== 'u' && p.price !== null && T(p, h) > 0);
+  return [...new Set([...L.sort((a, b) => T(b, h) - T(a, h)).slice(0, 25), ...L.sort((a, b) => T(b, h) / b.price - T(a, h) / a.price).slice(0, 10)])];
+}
+function bestSwap(sp, h, budget, onlyOut) {
+  const base = scoreSquad(sp, h); let best = null;
+  (onlyOut ? [onlyOut] : sp).forEach(out => candidates(out.position, h).forEach(inn => {
+    if (!swapOk(sp, out, inn, budget)) return;
+    const sq = sp.map(x => x === out ? inn : x), gain = scoreSquad(sq, h) - base;
+    if (!best || gain > best.gain) best = { out, inn, gain, sq };
+  }));
+  return best;
+}
+function renderTransfers() {
+  if (!getCtx()) { none('tfSuggest'); $('tfHold').innerHTML = ''; return; }
+  const sp = squadPlayers(), sel = $('tfSell'), cur = sel.value, h = Number($('tfH').value) || 5;
+  sel.innerHTML = sp.map(p => '<option value="' + p.id + '">' + esc(plabel(p)) + '</option>').join('') || '<option value="">(squad is empty)</option>'; if (cur) sel.value = cur;
+  $('plist').innerHTML = state.players.filter(p => p.status !== 'u').map(p => '<option value="' + esc(plabel(p)) + '"></option>').join('');
+  if (sp.length < 11) { $('tfSuggest').innerHTML = '<p class="sub">Build or import your squad (at least 11 players) in Squad Builder first.</p>'; $('tfHold').innerHTML = ''; return; }
+  const ft = squad.ft, base = scoreSquad(sp, h), steps = []; let cs = sp;
+  for (let k = 1; k <= 3; k++) { const b = bestSwap(cs, h, squad.budget); if (!b || b.gain <= 0.05) break; steps.push(b); cs = b.sq; }
+  const sc = [{ name: 'Hold (no transfer)', st: [], k: 0 }, ...steps.map((_, k) => ({ name: (k + 1) + ' transfer' + (k ? 's' : ''), st: steps.slice(0, k + 1), k: k + 1 }))];
+  sc.forEach(x => { const sq = x.st.length ? x.st[x.st.length - 1].sq : sp; x.gain = scoreSquad(sq, h) - base; x.hit = Math.max(0, x.k - ft) * 4; x.net = x.gain - x.hit;
+    x.d = [1, 3, 5].map(n => scoreSquad(sq, n) - scoreSquad(sp, n)); });
+  lastPlan = sc;
+  const top = sc.reduce((a, b) => b.net > a.net ? b : a), sg = v => (v >= 0 ? '+' : '') + v.toFixed(1);
+  $('tfSuggest').innerHTML = '<p class="sub">Optimized points = best XI with captain doubled, summed over the next ' + h + ' gameweeks (estimates). You have ' + ft + ' free transfer(s); each extra one costs 4 points. Moves are found one swap at a time, not by exhaustive search. Sell price is taken as the current price.</p>' +
+    tbl(['Scenario', 'Moves', 'Gain (' + h + ' GW)', 'Hit', 'Net', 'Next GW', '3 GW', '5 GW', ''], sc.map(x => '<tr><td>' + (x === top ? '<b>' + x.name + ' (best net)</b>' : x.name) + '</td><td style="text-align:left">' +
+      (x.st.map(s2 => esc(s2.out.name) + ' to ' + esc(s2.inn.name) + ' (' + s2.out.position + ', ' + (s2.inn.price - s2.out.price >= 0 ? '+' : '') + (s2.inn.price - s2.out.price).toFixed(1) + 'm)').join('; ') || '–') +
+      '</td><td>' + sg(x.gain) + '</td><td>' + (x.hit ? '-' + x.hit : '0') + '</td><td><b>' + sg(x.net) + '</b></td><td>' + sg(x.d[0]) + '</td><td>' + sg(x.d[1]) + '</td><td>' + sg(x.d[2]) + '</td><td>' + (x.st.length ? '<button class="btn ghost" data-apply="' + sc.indexOf(x) + '">Apply to squad</button>' : '') + '</td></tr>'));
+  const hs = sp.map(p => { const b = bestSwap(sp, h, squad.budget, p), g = b ? b.gain : 0, ch = p.availability.nextRound !== null ? p.availability.nextRound : (p.status === 'a' ? 100 : 0);
+    return { p, b, g, v: ch < 50 ? 'Sell (availability)' : g >= 4 ? 'Sell' : g >= 1.5 ? 'Consider selling' : 'Hold' }; }).sort((a, b) => b.g - a.g);
+  $('tfHold').innerHTML = tbl(['Player', 'xPts next GW', 'xPts ' + h + ' GW', 'Fixtures', 'Verdict', 'Best replacement', 'Gain if swapped'],
+    hs.map(x => trow(x.p.id, [esc(lbl(x.p)), xpArr(x.p)[0].toFixed(1), T(x.p, h).toFixed(1), chips(x.p, 5), '<b class="' + (x.v === 'Hold' ? 'okc' : 'bad') + '">' + x.v + '</b>', x.b ? esc(lbl(x.b.inn)) : '–', x.b ? sg(x.g) : '–'])));
+}
+function compareTransfer() {
+  const s = state.players.find(p => p.id === Number($('tfSell').value)), b = state.players.find(p => plabel(p) === $('tfBuy').value.trim());
+  if (!s || !b) { $('tfOut').innerHTML = '<p class="sub">Pick a player from your squad to sell and choose a player to buy from the list.</p>'; return; }
+  const bank = squad.budget - squadCost(), left = bank + s.price - b.price, d = (x, y, k) => (y - x >= 0 ? '+' : '') + (y - x).toFixed(k);
+  const row = (name, x, y, k) => '<tr><td>' + name + '</td><td>' + (x == null ? 'n/a' : x.toFixed(k)) + '</td><td>' + (y == null ? 'n/a' : y.toFixed(k)) + '</td><td>' + (x == null || y == null ? 'n/a' : d(x, y, k)) + '</td></tr>';
+  const xs = xpArr(s), xb = xpArr(b), c = getCtx(), warn = [];
+  if (s.position !== b.position) warn.push('Different positions (' + s.position + ' to ' + b.position + ').');
+  if (left < -1e-9) warn.push('Not enough budget: short by £' + (-left).toFixed(1) + 'm.');
+  if (squadPlayers().filter(p => p.teamId === b.teamId && p !== s).length >= 3) warn.push('Would give 4 players from ' + b.teamShortName + '.');
+  $('tfOut').innerHTML = (warn.length ? '<p class="bad">' + warn.join(' ') + '</p>' : '') + '<p class="sub">Price difference £' + d(s.price, b.price, 1) + 'm. Budget left after the move: <b>£' + left.toFixed(1) + 'm</b>.</p>' +
+    tbl(['Metric', esc(s.name) + ' (sell)', esc(b.name) + ' (buy)', 'Difference'], [row('Price (£m)', s.price, b.price, 1), row('Total points', s.totalPoints, b.totalPoints, 0), row('Form', s.form, b.form, 1), row('xGI', s.xGI, b.xGI, 2), row('Owned %', s.ownership, b.ownership, 1),
+      ...c.gws.slice(0, 5).map((g, i) => row('xPts GW' + g + ' (est.)', xs[i], xb[i], 1)), row('xPts next 5 (est.)', sum(xs), sum(xb), 1),
+      '<tr><td>Fixtures</td><td>' + chips(s, 5) + '</td><td>' + chips(b, 5) + '</td><td></td></tr>']);
+}
+
+/* ---------- Stage 3-5 listeners ---------- */
+['scView', 'scN'].forEach(id => $(id).addEventListener('change', renderScout));
+$('cpMine').addEventListener('change', renderCaptain);
+const rerenderAll35 = () => { renderScout(); renderCaptain(); renderTransfers(); renderSquad(); renderLineup(); renderLeague(); };
+$('sqQ').addEventListener('input', deb(renderSquad, 250));
+$('sqPos').addEventListener('change', renderSquad);
+$('sqBudget').addEventListener('change', e => { squad.budget = Math.max(0, Number(e.target.value) || 100); saveSquad(); rerenderAll35(); });
+$('sqFT').addEventListener('change', e => { squad.ft = Math.max(0, Math.min(5, Number(e.target.value) || 0)); saveSquad(); renderTransfers(); });
+$('sqClear').addEventListener('click', () => { squad.ids = []; saveSquad(); rerenderAll35(); });
+$('tfGo').addEventListener('click', compareTransfer);
+$('tfH').addEventListener('change', renderTransfers);
+$('xpMode').value = proj.mode;
+$('xpMode').addEventListener('change', e => { proj.mode = e.target.value; try { localStorage.setItem(LS + 'xpmode', proj.mode); } catch {} _ctx = null; rerenderAll35(); });
+$('sqEntry').value = squad.entry;
+$('sqImport').addEventListener('click', importSquad);
+document.querySelector('main.content').addEventListener('click', e => {
+  const add = e.target.closest('[data-add]'), rm = e.target.closest('[data-rm]'), ap = e.target.closest('[data-apply]');
+  if (ap) { applyPlan(Number(ap.dataset.apply)); return; }
+  if (add) { const p = state.players.find(x => x.id === Number(add.dataset.add)); if (p && !canAdd(p)) { squad.ids.push(p.id); saveSquad(); rerenderAll35(); } return; }
+  if (rm) { squad.ids = squad.ids.filter(id => id !== Number(rm.dataset.rm)); saveSquad(); rerenderAll35(); return; }
+  const tr = e.target.closest('#page-scout tr[data-id], #page-captain tr[data-id], #page-transfers tr[data-id], #page-squad tr[data-id], #page-league tr[data-id], #page-lineup [data-id]');
+  if (tr) openPlayer(Number(tr.dataset.id));
+});
+
+/* ---------- League comparison (rivals' squads are read through the Apps Script web app) ---------- */
+const lg = { name: '', rows: [], gw: null, me: null, calc: [] };
+const webUrl = q => cb => getWebApp() + (getWebApp().includes('?') ? '&' : '?') + q + '&callback=' + cb;
+async function loadLeague() {
+  const id = $('lgId').value.trim(), msg = t => $('lgMsg').textContent = t, ev = state.gw && (state.gw.cur || state.gw.last);
+  if (!/^\d+$/.test(id)) return msg('Enter the numeric league ID (from /leagues/NUMBER/standings/c).');
+  if (!getWebApp()) return msg('League data needs the Apps Script web app. Set it in Data Center.');
+  if (!ev || !getCtx()) return msg('Load player and fixture data first.');
+  if (squadPlayers().length < 11) return msg('Build or import your squad first, so there is something to compare.');
+  const OLD = 'The web app is still the old version. In Apps Script open Deploy, Manage deployments, edit the deployment, choose New version and Deploy.';
+  try {
+    msg('Loading league…');
+    const r = await jsonp(webUrl('league=' + id), 'Apps Script web app (league standings)', 30000);
+    if (r && r.tabs) throw new Error(OLD);
+    if (!r || !r.ok || !r.league) throw new Error((r && r.error) || 'No league data returned');
+    const mine = String(squad.entry || ''), all = r.league.results;
+    const res = all.filter(x => String(x.entry) !== mine).slice(0, Number($('lgN').value) || 10);
+    msg('Loading ' + res.length + ' squads…');
+    const r2 = await jsonp(webUrl('entries=' + res.map(x => x.entry).join(',') + '&gw=' + ev.id), 'Apps Script web app (league squads)', 45000);
+    if (!r2 || !r2.ok || !r2.picks) throw new Error((r2 && r2.error) || 'No squads returned');
+    lg.name = r.league.name; lg.gw = ev.id; lg.me = all.find(x => String(x.entry) === mine) || null;
+    lg.rows = res.map(x => ({ ...x, pk: r2.picks[x.entry] || null }));
+    lg.hist = null;
+    try {   // points of each past gameweek, for the rivals and for you (needs your team ID)
+      const hids = [...res.map(x => x.entry), ...(mine ? [mine] : [])].join(',');
+      const r3 = await jsonp(webUrl('histories=' + hids), 'Apps Script web app (gameweek history)', 45000);
+      if (r3 && r3.ok && r3.hist) lg.hist = r3.hist;
+    } catch (e) { lg.hist = null; }
+    try { localStorage.setItem(LS + 'leagueid', id); } catch {}
+    msg(lg.name + ': squads as held in GW' + ev.id + '. ' + (lg.hist ? '' : 'Past gameweek points could not be loaded (redeploy the Apps Script with the latest version). ') + 'Managers whose squad could not be read are listed without projections.');
+    renderLeague();
+  } catch (e) { msg('Could not load league: ' + e.message); }
+}
+function renderLeague() {
+  const box = $('lgBody'); if (!lg.rows.length || !getCtx()) { box.innerHTML = ''; return; }
+  const h = Number($('lgH').value) || 1, sp = squadPlayers(), byId = new Map(state.players.map(p => [p.id, p]));
+  const fin = state.events.filter(e => e.finished).map(e => e.id).slice(-3);   // last 3 finished gameweeks
+  const asPicked = pk => pk ? sum(pk.picks.filter(x => x.position <= 11).map(x => { const p = byId.get(x.element); return p ? xpArr(p)[0] * x.multiplier : 0; })) : null;
+  const gwPts = (hid, g) => {   // points of gameweek g after hits, from the change in the running total
+    const arr = lg.hist && lg.hist[String(hid)]; if (!arr) return null;
+    const a = arr.find(x => x.e === g); if (!a) return null; const b = arr.find(x => x.e === g - 1);
+    return { v: b ? a.t - b.t : a.p - a.c, hit: a.c };
+  };
+  const mk = (x, ps, pk) => { const gs = fin.map(g => gwPts(x.entry, g)); return { id: x.entry, name: x.player_name, team: x.entry_name, rank: x.rank, total: x.total, players: ps, pk, gs,
+    l3: fin.length && gs.every(Boolean) ? sum(gs.map(q => q.v)) : null,
+    opt: ps.length >= 11 ? scoreSquad(ps, h) : null, nxt: ps.length >= 11 ? scoreSquad(ps, 1) : null, asp: asPicked(pk) }; };
+  const you = mk({ entry: squad.entry || 'you', player_name: 'You', entry_name: 'Your squad (Squad Builder)', rank: lg.me ? lg.me.rank : '–', total: lg.me ? lg.me.total : '–' }, sp, null);
+  you.id = 'you'; you.gs = fin.map(g => gwPts(squad.entry, g)); you.l3 = fin.length && you.gs.every(Boolean) ? sum(you.gs.map(q => q.v)) : null;
+  const by = $('lgSort').value === 'last3' ? 'l3' : 'opt', val = x => x[by] === null ? -1e9 : x[by];
+  lg.calc = [you, ...lg.rows.map(x => mk(x, x.pk ? x.pk.picks.map(q => byId.get(q.element)).filter(Boolean) : [], x.pk))].sort((a, b) => val(b) - val(a));
+  const f = v => v === null ? 'n/a' : v.toFixed(1), d = v => v === null || you.opt === null ? 'n/a' : (v - you.opt >= 0 ? '+' : '') + (v - you.opt).toFixed(1);
+  const rk = k => { const L = lg.calc.filter(x => x[k] !== null).sort((a, b) => b[k] - a[k]); const i = L.findIndex(x => x.id === 'you'); return i < 0 ? null : (i + 1) + ' of ' + L.length; };
+  const gcell = q => q ? q.v + (q.hit ? ' <small>(-' + q.hit + ' hit)</small>' : '') : 'n/a';
+  box.innerHTML = '<p class="sub">Projected points over ' + h + ' gameweek(s): you are <b>' + (rk('opt') || 'n/a') + '</b>. Actual points over the last ' + fin.length + ' gameweeks: you are <b>' + (rk('l3') || 'n/a') + '</b>.</p>' +
+    tbl(['League rank', 'Manager', ...fin.map(g => 'GW' + g + ' pts'), 'Last ' + fin.length + ' total', 'Potential next GW (best XI)', 'As picked next GW', ...(h > 1 ? ['Potential ' + h + ' GW'] : []), 'Diff vs you'],
+      lg.calc.map(x => '<tr class="clk"' + (x.id === 'you' ? ' style="background:#16314a"' : '') + ' data-lg="' + x.id + '"><td>' + x.rank + '</td><td style="text-align:left">' + esc(x.name) + '</td>' +
+        x.gs.map(q => '<td>' + gcell(q) + '</td>').join('') + '<td><b>' + (x.l3 === null ? 'n/a' : x.l3) + '</b></td><td><b>' + f(x.nxt) + '</b></td><td>' + f(x.asp) + '</td>' + (h > 1 ? '<td>' + f(x.opt) + '</td>' : '') + '<td>' + (x.id === 'you' ? '–' : d(x.opt)) + '</td></tr>'));
+  if (lg.sel) showLeagueDetail(lg.sel);
+}
+function showLeagueDetail(id) {
+  lg.sel = id; const you = lg.calc.find(x => x.id === 'you'), them = lg.calc.find(x => String(x.id) === String(id)), h = Number($('lgH').value) || 3;
+  if (!them || them === you) { $('lgDetail').innerHTML = ''; return; }
+  if (!them.players.length) { $('lgDetail').innerHTML = '<p class="sub">This manager\'s squad could not be read (private or unavailable).</p>'; return; }
+  const mineIds = new Set(you.players.map(p => p.id)), theirIds = new Set(them.players.map(p => p.id));
+  const only = (L, other) => L.filter(p => !other.has(p.id)).sort((a, b) => T(b, h) - T(a, h));
+  const list = L => L.length ? tbl(['Player', 'Price', 'Own %', 'xPts ' + h + ' GW', 'Fixtures'], L.map(p => trow(p.id, [esc(lbl(p)), '£' + fmt(p.price, 1) + 'm', fmt(p.ownership, 1), T(p, h).toFixed(1), chips(p, 5)]))) : '<p class="sub">None.</p>';
+  const cap = x => { const b = x.players.length >= 11 ? bestXI(x.players, 0) : null; return b ? esc(lbl(b.cap)) : 'n/a'; };
+  const theirCap = them.pk ? (them.pk.picks.find(q => q.is_captain) || {}).element : null, tc = state.players.find(p => p.id === theirCap);
+  $('lgDetail').innerHTML = '<p class="sub"><b>' + esc(them.name) + '</b>: shared players ' + you.players.filter(p => theirIds.has(p.id)).length + ' of 15. Best-XI captain, you: ' + cap(you) + ', them: ' + cap(them) + (tc ? '. Their actual captain in GW' + lg.gw + ': ' + esc(lbl(tc)) : '') + '.</p>' +
+    '<h3>Only you have</h3>' + list(only(you.players, theirIds)) + '<h3 style="margin-top:14px">Only they have</h3>' + list(only(them.players, mineIds));
+}
+$('lgId').value = localStorage.getItem(LS + 'leagueid') || '';
+$('lgGo').addEventListener('click', loadLeague);
+$('lgH').addEventListener('change', renderLeague);
+$('lgSort').addEventListener('change', renderLeague);
+$('lgBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-lg]'); if (tr) showLeagueDetail(tr.dataset.lg); });
+
+/* ---------- Starting XI page ---------- */
+function formationsFor(sp, i) {   // all valid formations, best first
+  const v = p => (xpArr(p) || [])[i] || 0, by = pos => sp.filter(p => p.position === pos).sort((a, b) => v(b) - v(a));
+  const g = by('GKP'), d = by('DEF'), m = by('MID'), f = by('FWD'), out = [];
+  if (!g.length) return out;
+  for (let nd = 3; nd <= 5; nd++) for (let nm = 2; nm <= 5; nm++) {
+    const nf = 10 - nd - nm; if (nf < 1 || nf > 3 || nd > d.length || nm > m.length || nf > f.length) continue;
+    const xi = [g[0], ...d.slice(0, nd), ...m.slice(0, nm), ...f.slice(0, nf)];
+    out.push({ name: nd + '-' + nm + '-' + nf, xi, total: sum(xi.map(v)) + Math.max(...xi.map(v)) });
+  }
+  return out.sort((a, b) => b.total - a.total);
+}
+function renderLineup() {
+  const ctx = getCtx(), sp = squadPlayers(), sel = $('luGw'), cur = sel.value, clear = t => { $('luSummary').innerHTML = '<p class="sub">' + t + '</p>'; ['luPitch', 'luBench', 'luForm', 'luCap'].forEach(id => $(id).innerHTML = ''); };
+  if (!ctx) return clear('Waiting for player and fixture data.');
+  if (sp.length < 11) return clear('Build or import at least 11 players (with a goalkeeper) in Squad Builder first.');
+  sel.innerHTML = ctx.gws.slice(0, 5).map((g, i) => '<option value="' + i + '">GW' + g + (i === 0 ? ' (next)' : '') + '</option>').join(''); sel.value = cur || '0';
+  const i = Number(sel.value) || 0, fs = formationsFor(sp, i);
+  if (!fs.length) return clear('Not enough players for a valid lineup. You need a goalkeeper, 3 defenders, 2 midfielders and 1 forward at least.');
+  const best = fs[0], v = p => xpArr(p)[i] || 0, xi = best.xi, ranked = [...xi].sort((a, b) => v(b) - v(a)), cap = ranked[0], vice = ranked[1];
+  const bench = [...sp.filter(p => !xi.includes(p) && p.position === 'GKP'), ...sp.filter(p => !xi.includes(p) && p.position !== 'GKP').sort((a, b) => v(b) - v(a))];
+  const card = p => '<div class="pl" data-id="' + p.id + '">' + (p === cap ? '<span class="cb">C</span>' : p === vice ? '<span class="cb">VC</span>' : '') + '<b>' + esc(p.name) + '</b><small>' + esc(p.teamShortName) + ' | ' + v(p).toFixed(1) + ' xPts</small>' + chips(p, 1, i) + (stat(p) !== 'OK' ? '<em class="bad">' + esc(stat(p)) + '</em>' : '') + '</div>';
+  const warn = xi.filter(p => stat(p) !== 'OK');
+  $('luSummary').innerHTML = '<p class="sub">Best formation <b>' + best.name + '</b>. Optimized XI points for GW' + ctx.gws[i] + ': <b>' + best.total.toFixed(1) + '</b> (estimate, captain doubled). Captain <b>' + esc(lbl(cap)) + '</b>, vice-captain <b>' + esc(lbl(vice)) + '</b>.' +
+    (warn.length ? ' <span class="bad">Check availability: ' + warn.map(p => esc(p.name) + ' (' + esc(stat(p)) + ')').join(', ') + '.</span>' : '') + (sp.length < 15 ? ' Your squad has ' + sp.length + ' of 15 players.' : '') + '</p>';
+  $('luPitch').innerHTML = '<div class="pitch">' + ['FWD', 'MID', 'DEF', 'GKP'].map(pos => '<div class="prow">' + xi.filter(p => p.position === pos).sort((a, b) => v(b) - v(a)).map(card).join('') + '</div>').join('') + '</div>';
+  $('luBench').innerHTML = bench.map((p, k) => '<div><small class="sub">Bench ' + (k + 1) + '</small>' + card(p) + '</div>').join('');
+  $('luForm').innerHTML = tbl(['Formation', 'Optimized XI points', 'Difference to best'], fs.map(x => '<tr><td>' + (x === best ? '<b>' + x.name + ' (best)</b>' : x.name) + '</td><td>' + x.total.toFixed(1) + '</td><td>' + (x === best ? '–' : (x.total - best.total).toFixed(1)) + '</td></tr>'));
+  $('luCap').innerHTML = tbl(['Player', 'xPts (est.)', 'Fixture', 'Risk flags'], ranked.slice(0, 5).map((p, k) => trow(p.id, [esc(lbl(p)) + (k === 0 ? ' (captain)' : k === 1 ? ' (vice)' : ''), v(p).toFixed(1), chips(p, 1, i), i === 0 ? esc(risks(p)) : 'n/a'])));
+}
+let lastPlan = [];
+function applyPlan(k) {   // applies the recommended transfers to the Squad Builder squad
+  const x = lastPlan[k]; if (!x || !x.st.length) return;
+  x.st.forEach(m => { squad.ids = squad.ids.map(id => id === m.out.id ? m.inn.id : id); }); saveSquad();
+  $('tfMsg').textContent = 'Applied: ' + x.st.map(m => m.out.name + ' to ' + m.inn.name).join(', ') + '. Open Starting XI to see the best lineup with your new squad.';
+  rerenderAll35();
+}
+$('luGw').addEventListener('change', renderLineup);
+
+/* ---------- Startup ---------- */
+window.FPL = { state, fetchPlayerHistory, validateData };   // handy for console testing
+loadCachedData();
+showPage(location.hash.slice(1) || 'overview');
+renderAll('');
+refreshAllData(false);   // uses cache while fresh, otherwise fetches
+</script>
+</body>
+</html>
